@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>邮箱换绑</title>
+  <style>
+    :root{font-family:Inter,"Segoe UI",sans-serif;color:#182230;background:#f5f7fb;line-height:1.45}
+    *{box-sizing:border-box}body{margin:0}.shell{max-width:1120px;margin:0 auto;padding:28px 18px 44px}
+    h1{font-size:28px;margin:0 0 5px}.sub{color:#6b7787;margin:0 0 22px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+    .card{background:#fff;border:1px solid #e3e8ef;border-radius:14px;padding:18px;box-shadow:0 5px 18px #1b2b3d0b}
+    .card h2{font-size:16px;margin:0 0 10px}.hint{color:#7b8794;font-size:12px;margin:0 0 10px}
+    textarea{width:100%;min-height:158px;resize:vertical;border:1px solid #cfd8e3;border-radius:9px;padding:11px;font:13px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;outline:none}
+    textarea:focus,input:focus{border-color:#4f83ff;box-shadow:0 0 0 3px #4f83ff1c}
+    .settings{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-top:16px}.field{display:flex;flex-direction:column;gap:5px;font-size:12px;color:#667384}
+    input{width:110px;border:1px solid #cfd8e3;border-radius:8px;padding:9px;font-size:14px;outline:none}.actions{margin-left:auto;display:flex;gap:9px}
+    button{border:0;border-radius:9px;padding:10px 18px;font-weight:600;cursor:pointer;background:#2563eb;color:white}button:disabled{opacity:.55;cursor:wait}
+    button.secondary{background:#eef2f7;color:#344255}.statusbar{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}.pill{background:#fff;border:1px solid #e3e8ef;border-radius:10px;padding:9px 13px;min-width:112px}.pill small{display:block;color:#7b8794;font-size:11px}.pill strong{font-size:17px}
+    .result{margin-top:16px}.result-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.result-head h2{margin:0}.export-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.export-actions button{padding:7px 11px;font-size:12px}.credential-state{margin:0 0 10px;color:#7b8794;font-size:12px}.credential-tools{display:flex;align-items:end;gap:9px;flex-wrap:wrap;padding:11px 12px;margin:0 0 12px;border:1px solid #e3e8ef;border-radius:10px;background:#fafbfc}.credential-tools .field{min-width:210px}.credential-tools select{border:1px solid #cfd8e3;border-radius:8px;background:#fff;padding:9px 32px 9px 10px;font-size:13px;color:#344255;outline:none}.credential-tools select:focus{border-color:#4f83ff;box-shadow:0 0 0 3px #4f83ff1c}.credential-tools button{padding:9px 12px;font-size:12px}.credential-tools .tool-note{color:#7b8794;font-size:12px;margin-right:auto}.table-wrap{overflow:auto;border:1px solid #e3e8ef;border-radius:10px}.table{width:100%;border-collapse:collapse;min-width:820px;background:#fff}.table th,.table td{text-align:left;padding:10px 12px;border-bottom:1px solid #edf0f4;font-size:13px}.table th{color:#657286;background:#fafbfc;font-weight:600}.table tr:last-child td{border-bottom:0}
+    .tag{display:inline-flex;padding:3px 8px;border-radius:999px;font-size:12px;background:#eef2f7;color:#596779}.tag.ok{background:#e8f7ef;color:#18794e}.tag.bad{background:#fff0f0;color:#b42318}.tag.run{background:#fff6dd;color:#9a6700}
+    pre{margin:0;white-space:pre-wrap;max-height:240px;overflow:auto;background:#111827;color:#d5deea;border-radius:10px;padding:13px;font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}.footer{color:#8290a0;font-size:12px;margin-top:14px}
+    @media(max-width:760px){.grid{grid-template-columns:1fr}.actions{margin-left:0;width:100%}.actions button{flex:1}.result-head{align-items:flex-start;flex-direction:column;width:100%}.export-actions{width:100%;justify-content:stretch}.export-actions button{flex:1}.credential-tools{align-items:stretch}.credential-tools .field{width:100%;min-width:0}.credential-tools select,.credential-tools button{flex:1}.credential-tools .tool-note{width:100%;margin:0}}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <h1>邮箱换绑</h1>
+    <p class="sub">登录 → 自动取码 → 换绑 → 轮询结果</p>
+
+    <section class="grid">
+      <div class="card"><h2>登录账号</h2><p class="hint">每行：邮箱----密码----BASE32_TOTP_SECRET</p><textarea id="loginText" spellcheck="false" placeholder="source@example.com----password----BASE32_TOTP_SECRET"></textarea></div>
+      <div class="card"><h2>换绑邮箱</h2><p class="hint">每行：邮箱----HTTP(S)取码地址；按行配对</p><textarea id="changeText" spellcheck="false" placeholder="new@example.com----http://127.0.0.1:3211/api/mail/latest?email=..."></textarea></div>
+    </section>
+
+    <section class="card settings">
+      <label class="field">并发<input id="concurrency" type="number" min="1" max="32" value="1"></label>
+      <label class="field">OTP 等待(秒)<input id="otpTimeout" type="number" min="10" max="600" value="180"></label>
+      <label class="field">轮询间隔(秒)<input id="pollInterval" type="number" min="1" max="60" value="3"></label>
+      <label class="field">请求超时(秒)<input id="requestTimeout" type="number" min="5" max="180" value="45"></label>
+      <div class="actions"><button id="start">开始执行</button><button id="clear" class="secondary">清空状态</button></div>
+    </section>
+
+    <section class="statusbar">
+      <div class="pill"><small>服务</small><strong id="service">检查中</strong></div>
+      <div class="pill"><small>任务</small><strong id="state">待开始</strong></div>
+      <div class="pill"><small>进度</small><strong id="progress">0/0</strong></div>
+      <div class="pill"><small>成功 / 失败</small><strong id="counts">0 / 0</strong></div>
+    </section>
+
+    <section class="card result"><div class="result-head"><h2>结果</h2><div class="export-actions"><button id="exportCsv" class="secondary" disabled>导出 CSV</button><button id="exportJson" class="secondary" disabled>导出 JSON</button><button id="credentialCsv" class="secondary" disabled>完整 CSV（含 access_token）</button><button id="credentialJson" class="secondary" disabled>完整 JSON（含 access_token）</button></div></div><p id="credentialState" class="credential-state">登录完成后自动刷新 access_token</p><div class="credential-tools"><label class="field">导出内容<select id="credentialKind" disabled><option id="credentialKindToken" value="access_token">只要 access_token</option><option id="credentialKindNew" value="new_credentials">只要新账号凭证</option></select></label><span id="credentialToolNote" class="tool-note">任务完成后选择内容，再复制或下载 TXT</span><button id="copyCredential" class="secondary" disabled>直接复制</button><button id="downloadCredentialTxt" disabled>下载 TXT</button></div><div class="table-wrap"><table class="table"><thead><tr><th>源账号</th><th>目标邮箱</th><th>登录</th><th>换绑</th><th>原因</th><th>耗时</th></tr></thead><tbody id="rows"><tr><td colspan="6" style="color:#8190a2">等待任务</td></tr></tbody></table></div></section>
+    <section class="card result"><h2>状态日志</h2><pre id="logs">等待任务</pre></section>
+    <p class="footer" id="message">后端地址：127.0.0.1:9876</p>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    let runId = '', timer = null, pollToken = 0, pollStartedAt = 0, latestSnapshot = null, credentialRows = Object.create(null), credentialText = Object.create(null), credentialSourceMap = null, exportBusy = false
+    const terminal = new Set(['done','completed','failed','partial','cancelled'])
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+    const mask = (v) => { const s=String(v||''); if(!s.includes('@')) return '<EMAIL>'; const [l,d]=s.split('@'); return `${(l||'').slice(0,1)}***${l.length>1?l.slice(-1):''}@${d}` }
+    const statusText = (v) => ({queued:'排队',running:'执行中',ok:'完成',success:'完成',changed:'已换绑',failed:'失败',exception:'异常',otp_timeout:'验证码超时',email_already_linked:'邮箱已占用',blocked_by_login:'登录阻断',not_eligible:'不符合条件',eligibility_http_error:'资格检查失败',mfa_http_error:'二次验证请求失败',begin_http_error:'开始换绑请求失败',begin_rejected:'开始换绑被拒',verify_rejected:'换绑验证被拒',verify_http_error:'换绑验证请求失败',reauth_failed:'重新登录失败',missing_session:'缺少登录会话'}[String(v||'').toLowerCase()] || String(v||'待处理'))
+    const tag = (v) => { const s=String(v||'queued').toLowerCase(); const cls=['ok','success','changed'].includes(s)?'ok':['failed','exception','otp_timeout','email_already_linked','blocked_by_login','not_eligible','eligibility_http_error','mfa_http_error','begin_http_error','begin_rejected','verify_rejected','verify_http_error','reauth_failed','missing_session'].includes(s)?'bad':['running'].includes(s)?'run':''; return `<span class="tag ${cls}">${esc(statusText(s))}</span>` }
+    function changeFailureReason(change){
+      const response=change?.result?.response
+      if(!response||typeof response!=='object'||Array.isArray(response)) return ''
+      const rawStatus=String(response.status??'').trim()
+      const httpStatus=/^\d{3}$/.test(rawStatus)?rawStatus:''
+      const detail=response.detail
+      let rawReason=''
+      if(detail&&typeof detail==='object'&&!Array.isArray(detail)){
+        if(typeof detail.message==='string') rawReason=detail.message
+        else if(typeof detail.reason==='string') rawReason=detail.reason
+      }else if(typeof detail==='string') rawReason=detail
+      if(!rawReason&&typeof response.message==='string') rawReason=response.message
+      if(!rawReason&&typeof response.reason==='string') rawReason=response.reason
+      const reason=rawReason.replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,500)
+      return [httpStatus?`HTTP ${httpStatus}`:'',reason].filter(Boolean).join(' · ')
+    }
+    function validateInput(){
+      const left=$('loginText').value.split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'))
+      const right=$('changeText').value.split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'))
+      if(!left.length||!right.length){alert('请填写登录和换绑内容');return false}
+      if(left.length!==right.length){alert(`两侧行数需要一致：${left.length} / ${right.length}`);return false}
+      return true
+    }
+    function clearTimer(){if(timer){clearTimeout(timer);timer=null}pollToken++}
+    function setExportButtons(enabled){$('exportCsv').disabled=!enabled||exportBusy;$('exportJson').disabled=!enabled||exportBusy}
+    function numericCount(...values){for(const value of values){const number=Number(value);if(Number.isFinite(number)&&number>=0)return number}return 0}
+    function setCredentialModeAvailability(meta){
+      const hasTokenCount=meta&&('access_token_count' in meta||'count' in meta); const hasNewCount=meta&&('new_account_count' in meta)
+      const tokenCount=numericCount(meta?.access_token_count,meta?.count); const newCount=numericCount(meta?.new_account_count)
+      $('credentialKindToken').disabled=Boolean(hasTokenCount&&tokenCount<=0); $('credentialKindNew').disabled=Boolean(hasNewCount&&newCount<=0)
+      if($('credentialKind').value==='access_token'&&$('credentialKindToken').disabled) $('credentialKind').value='new_credentials'
+      if($('credentialKind').value==='new_credentials'&&$('credentialKindNew').disabled) $('credentialKind').value='access_token'
+    }
+    function setTextCredentialButtons(enabled){const active=Boolean(enabled)&&!exportBusy;$('credentialKind').disabled=!active;$('copyCredential').disabled=!active;$('downloadCredentialTxt').disabled=!active;updateCredentialToolNote()}
+    function setCredentialButtons(enabled){const meta=latestSnapshot?.credential_export||{};const tokenCount=numericCount(meta.access_token_count,meta.count);const newCount=numericCount(meta.new_account_count);const hasToken=Boolean(enabled&&tokenCount>0);const hasAny=Boolean(enabled&&(tokenCount>0||newCount>0));$('credentialCsv').disabled=!hasToken||exportBusy;$('credentialJson').disabled=!hasToken||exportBusy;setTextCredentialButtons(hasAny)}
+    function updateCredentialToolNote(){const kind=$('credentialKind').value; $('credentialToolNote').textContent=kind==='new_credentials'?'每行：新邮箱----密码----TOTP（沿用登录账号凭证）':'每行一个 access_token'}
+    function parseLoginCredentialMap(){
+      const map=new Map()
+      for(const raw of $('loginText').value.split(/\r?\n/)){
+        const line=raw.trim(); if(!line||line.startsWith('#')) continue
+        const first=line.indexOf('----'); if(first<=0) continue
+        const last=line.lastIndexOf('----')
+        const email=line.slice(0,first).trim().toLowerCase()
+        const password=(last>first?line.slice(first+4,last):line.slice(first+4)).trim()
+        const totp=(last>first?line.slice(last+4):'').trim()
+        if(email) map.set(email,{password,totp})
+      }
+      return map
+    }
+    function pickCredentialEmail(item){return String(item?.new_email||item?.replacement_email||item?.target_email||item?.email||'').trim()}
+    function pickCredentialPart(item, keys){for(const key of keys){const value=item?.[key];if(typeof value==='string'&&value.trim())return value.trim()}return ''}
+    function credentialMode(){return $('credentialKind').value==='new_credentials'?'new_account_credentials':'access_token'}
+    function credentialModeLabel(mode){return mode==='new_account_credentials'?'新账号凭证':'access_token'}
+    function normalizeCredentialRows(rawRows, mode){return (Array.isArray(rawRows)?rawRows:[]).filter(item=>item&&typeof item==='object').map(item=>({
+      ...item,
+      source_email:String(item.source_email||'').trim(),
+      replacement_email:pickCredentialEmail(item),
+      access_token:String(item.access_token||'').trim(),
+      credential:String(item.credential||'').replace(/[\r\n]/g,'').trim(),
+    })).filter(item=>mode==='new_account_credentials'?item.credential:item.access_token)}
+    async function loadCredentialRows(mode=credentialMode()){
+      if(Array.isArray(credentialRows[mode])) return credentialRows[mode]
+      if(!runId) throw new Error('没有可导出的任务')
+      const query=`format=json&mode=${encodeURIComponent(mode)}`
+      let response=await fetch(`/api/account-pipeline/runs/${encodeURIComponent(runId)}/access-token-export?${query}`,{cache:'no-store'})
+      let payload=null
+      if(response.ok) payload=await response.json()
+      // Older facades understand the legacy JSON shape but not an explicit
+      // mode. Keep a local derivation fallback for those responses.
+      if((!response.ok||!payload) && mode==='new_account_credentials'){
+        response=await fetch(`/api/account-pipeline/runs/${encodeURIComponent(runId)}/access-token-export?format=json`,{cache:'no-store'})
+        if(response.ok) payload=await response.json()
+      }
+      if(!response.ok||!payload) throw new Error(`读取${credentialModeLabel(mode)}失败`)
+      credentialRows[mode]=normalizeCredentialRows(payload.results,mode)
+      if(!credentialRows[mode].length && mode==='new_account_credentials') credentialRows[mode]=normalizeCredentialRows(payload.results,'access_token')
+      if(!credentialRows[mode].length) throw new Error(`任务完成但没有可导出的${credentialModeLabel(mode)}`)
+      return credentialRows[mode]
+    }
+    function credentialLines(rows, mode){
+      if(mode==='access_token') return rows.map(item=>item.access_token).filter(Boolean)
+      const loginMap=credentialSourceMap||parseLoginCredentialMap(); const lines=[]
+      for(const item of rows){
+        const explicit=pickCredentialPart(item,['credential','new_credentials','new_credential','credential_line'])
+        if(explicit){lines.push(explicit);continue}
+        const source=loginMap.get(item.source_email.toLowerCase())||{}
+        const nested=item.credentials&&typeof item.credentials==='object'?item.credentials:{}
+        const email=item.replacement_email||pickCredentialPart(nested,['email','new_email'])
+        if(!email) continue
+        const password=pickCredentialPart(item,['new_password','password','source_password'])||pickCredentialPart(nested,['password','new_password'])||source.password||''
+        const totp=pickCredentialPart(item,['new_totp_secret','totp_secret','source_totp_secret','totp'])||pickCredentialPart(nested,['totp_secret','totp'])||source.totp||''
+        lines.push(`${email}----${password}----${totp}`)
+      }
+      return lines
+    }
+    async function buildCredentialText(){
+      const mode=credentialMode()
+      if(typeof credentialText[mode]==='string') return credentialText[mode]
+      let endpointError=''
+      try{
+        const response=await fetch(`/api/account-pipeline/runs/${encodeURIComponent(runId)}/access-token-export?format=txt&mode=${encodeURIComponent(mode)}`,{cache:'no-store'})
+        if(response.ok){const text=(await response.text()).replace(/[\r\n]+$/,'');if(text.trim()){credentialText[mode]=`${text}\n`;return credentialText[mode]}}
+        else endpointError=`读取${credentialModeLabel(mode)}失败`
+      }catch(error){endpointError=error.message}
+      try{
+        const rows=await loadCredentialRows(mode); const lines=credentialLines(rows,mode)
+        if(!lines.length) throw new Error(`没有可导出的${credentialModeLabel(mode)}`)
+        credentialText[mode]=`${lines.join('\n')}\n`; return credentialText[mode]
+      }catch(error){throw new Error(error.message||endpointError||`没有可导出的${credentialModeLabel(mode)}`)}
+    }
+    async function copyTextValue(value){
+      if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(value);return}
+      const area=document.createElement('textarea');area.value=value;area.setAttribute('readonly','');area.style.position='fixed';area.style.opacity='0';document.body.appendChild(area);area.select();const ok=document.execCommand('copy');area.remove();if(!ok) throw new Error('浏览器未允许复制，请改用下载 TXT')
+    }
+    async function copyCredential(){
+      if(exportBusy)return; exportBusy=true; setExportButtons(false); setCredentialButtons(true); $('message').textContent='正在准备复制内容'
+      try{const text=await buildCredentialText();await copyTextValue(text);const count=text.trim().split(/\r?\n/).length;$('message').textContent=`已复制 ${count} 行${credentialModeLabel(credentialMode())}`}catch(error){$('message').textContent=error.message}finally{exportBusy=false;setExportButtons(Boolean(runId&&latestSnapshot?.results?.length));setCredentialButtons(Boolean(runId&&latestSnapshot?.credential_export?.ready))}
+    }
+    async function downloadCredentialTxt(){
+      if(exportBusy)return; exportBusy=true; setExportButtons(false); setCredentialButtons(true); $('message').textContent='正在生成 TXT 文件'
+      try{const text=await buildCredentialText();const kind=credentialMode();const blob=new Blob([`\ufeff${text}`],{type:'text/plain;charset=utf-8'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=`email-change-${kind}-${runId}.txt`;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);const count=text.trim().split(/\r?\n/).length;$('message').textContent=`已下载 ${count} 行 TXT`}catch(error){$('message').textContent=error.message}finally{exportBusy=false;setExportButtons(Boolean(runId&&latestSnapshot?.results?.length));setCredentialButtons(Boolean(runId&&latestSnapshot?.credential_export?.ready))}
+    }
+    function render(s){
+      latestSnapshot=s
+      $('state').textContent=statusText(s.state||s.status); $('progress').textContent=`${s.completed||0}/${s.total||0}`; $('counts').textContent=`${s.succeeded||0} / ${s.failed||0}`
+      const rows=s.results||[]; const runState=String(s.state||s.status).toLowerCase(); const firstReason=rows.map(r=>changeFailureReason(r?.stages?.change||{})).find(Boolean); $('message').textContent=terminal.has(runState)&&firstReason?`失败原因：${firstReason}`:(s.message||'任务处理中'); const credentialMeta=s.credential_export||{}; setCredentialModeAvailability(credentialMeta); setExportButtons(Boolean(runId&&rows.length)); setCredentialButtons(Boolean(runId&&credentialMeta.ready)); const tokenCount=numericCount(credentialMeta.access_token_count,credentialMeta.count); const credentialCount=numericCount(credentialMeta.new_account_count); $('credentialState').textContent=credentialMeta.ready?`可导出 ${tokenCount} 条 access_token、${credentialCount} 条新账号凭证`:credentialMeta.requested&&terminal.has(runState)?'任务完成，但没有可导出的凭证':'登录完成后自动刷新 access_token'; $('rows').innerHTML=rows.length?rows.map(r=>{const st=r.stages||{};const l=st.login||{};const c=st.change||{};const reason=changeFailureReason(c);const ms=(Number(l.elapsed_ms||0)+Number(c.elapsed_ms||0));return `<tr><td>${esc(r.source_email||'<EMAIL>')}</td><td>${esc(r.replacement_email||'<EMAIL>')}</td><td>${tag(l.status)}</td><td>${tag(c.result?.status||c.status)}</td><td>${esc(reason||'—')}</td><td>${ms?`${(ms/1000).toFixed(1)}s`:'—'}</td></tr>`}).join(''):'<tr><td colspan="6" style="color:#8190a2">等待任务</td></tr>'
+      const logs=(s.logs||[]).slice(-80).map(x=>{const t=x.timestamp?new Date(x.timestamp).toLocaleTimeString('zh-CN',{hour12:false}):'';return `${t} ${x.stage||''} ${statusText(x.status)} ${typeof x.detail==='string'?x.detail:JSON.stringify(x.detail||'')}`}).join('\n');$('logs').textContent=logs||'等待任务'
+    }
+    async function getStatus(){const r=await fetch(`/api/account-pipeline/runs/${encodeURIComponent(runId)}`);if(!r.ok)throw new Error('读取任务状态失败');return r.json()}
+    async function downloadExport(format){if(!runId||!latestSnapshot?.results?.length||exportBusy)return;exportBusy=true;setExportButtons(true);setCredentialButtons(false);$('message').textContent=`正在生成 ${format.toUpperCase()} 文件`;try{const r=await fetch(`/api/account-pipeline/runs/${encodeURIComponent(runId)}/export?format=${encodeURIComponent(format)}`,{cache:'no-store'});if(!r.ok)throw new Error('导出请求失败');const blob=await r.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=`email-change-results-${runId}.${format}`;document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);$('message').textContent=`已导出 ${latestSnapshot.results.length} 条结果` }catch(e){$('message').textContent=e.message}finally{exportBusy=false;setExportButtons(Boolean(runId&&latestSnapshot?.results?.length));setCredentialButtons(Boolean(runId&&latestSnapshot?.credential_export?.ready))}}
+    async function downloadCredentialExport(format){if(!runId||!latestSnapshot?.credential_export?.ready||exportBusy)return;exportBusy=true;setExportButtons(false);setCredentialButtons(true);$('message').textContent=`正在生成完整 ${format.toUpperCase()} 文件`;try{const r=await fetch(`/api/account-pipeline/runs/${encodeURIComponent(runId)}/access-token-export?format=${encodeURIComponent(format)}`,{cache:'no-store'});if(!r.ok)throw new Error('完整凭证导出请求失败');const blob=await r.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=`email-change-credentials-${runId}.${format}`;document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);$('message').textContent=`已导出 ${latestSnapshot.credential_export.count||0} 条完整结果` }catch(e){$('message').textContent=e.message}finally{exportBusy=false;setExportButtons(Boolean(runId&&latestSnapshot?.results?.length));setCredentialButtons(Boolean(runId&&latestSnapshot?.credential_export?.ready))}}
+    $('exportCsv').onclick=()=>downloadExport('csv');$('exportJson').onclick=()=>downloadExport('json');$('credentialCsv').onclick=()=>downloadCredentialExport('csv');$('credentialJson').onclick=()=>downloadCredentialExport('json');$('copyCredential').onclick=copyCredential;$('downloadCredentialTxt').onclick=downloadCredentialTxt;$('credentialKind').onchange=updateCredentialToolNote;updateCredentialToolNote()
+    async function poll(token){try{const maxMs=Math.min(3600000,Math.max(600000,(Number($('otpTimeout').value||180)+Number($('requestTimeout').value||45)+120)*2000));if(Date.now()-pollStartedAt>maxMs){$('state').textContent='轮询超时';$('message').textContent='超过最大轮询时间，请查看服务端日志';$('start').disabled=false;return}const s=await getStatus();if(token!==pollToken)return;render(s);if(terminal.has(String(s.state||s.status).toLowerCase())){$('start').disabled=false;return}const delay=Math.max(500,Number($('pollInterval').value||3)*1000);timer=setTimeout(()=>poll(token),delay)}catch(e){if(token!==pollToken)return;const maxMs=Math.min(3600000,Math.max(600000,(Number($('otpTimeout').value||180)+Number($('requestTimeout').value||45)+120)*2000));if(Date.now()-pollStartedAt>maxMs){$('state').textContent='轮询超时';$('message').textContent='读取状态持续失败，已停止轮询';$('start').disabled=false;return}$('message').textContent=`读取状态失败，${e.message}；正在重试`;timer=setTimeout(()=>poll(token),1000)}}
+    $('start').onclick=async()=>{if(!validateInput())return;clearTimer();runId='';latestSnapshot=null;credentialRows=Object.create(null);credentialText=Object.create(null);credentialSourceMap=parseLoginCredentialMap();setCredentialModeAvailability({});setExportButtons(false);setCredentialButtons(false);$('credentialState').textContent='登录完成后自动刷新 access_token';const token=pollToken;pollStartedAt=Date.now();$('start').disabled=true;$('state').textContent='提交中';try{const body={mode:'execute',stages:['login','change'],login_mailboxes:$('loginText').value,change_mailboxes:$('changeText').value,concurrency:Number($('concurrency').value||1),otp_timeout:Number($('otpTimeout').value||180),poll_interval:Number($('pollInterval').value||3),timeout:Number($('requestTimeout').value||45),access_token_export:true};const r=await fetch('/api/account-pipeline/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await r.json();if(!r.ok||!data.run_id)throw new Error(data.detail||'任务提交失败');runId=data.run_id;await poll(token)}catch(e){if(token!==pollToken)return;credentialSourceMap=null;$('message').textContent=e.message;$('state').textContent='失败';$('start').disabled=false}}
+    $('clear').onclick=()=>{clearTimer();runId='';latestSnapshot=null;credentialRows=Object.create(null);credentialText=Object.create(null);credentialSourceMap=null;setCredentialModeAvailability({});pollStartedAt=0;setExportButtons(false);setCredentialButtons(false);$('credentialState').textContent='登录完成后自动刷新 access_token';$('start').disabled=false;$('state').textContent='待开始';$('progress').textContent='0/0';$('counts').textContent='0 / 0';$('rows').innerHTML='<tr><td colspan="6" style="color:#8190a2">等待任务</td></tr>';$('logs').textContent='等待任务';$('message').textContent='后端地址：127.0.0.1:9876'}
+    fetch('/api/standalone-health').then(r=>r.ok?r.json():Promise.reject()).then(data=>{$('service').textContent=data.backend_ok===false?'上游离线':'在线'}).catch(()=>{$('service').textContent='离线'})
+  </script>
+</body>
+</html>
