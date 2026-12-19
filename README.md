@@ -1,147 +1,173 @@
-# 独立邮箱换绑
+# GPT BindFlow · 全链路一体化账号换绑与运营工作台
 
-此目录现在包含登录、自动读取邮箱验证码、换绑邮箱、轮询、结果展示和批量导出的完整运行链路。界面与协议流水线合并在同一个本机服务 `9876` 中，不再调用上级目录的 `python-register`、工作区根目录的 `tools`，也不再需要单独启动 `8765` 后端。
+![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-WAL%20Mode-003B57?logo=sqlite&logoColor=white)
+![Protocol](https://img.shields.io/badge/Mode-Pure%20Protocol-8B5CF6)
 
-普通结果导出只包含脱敏的登录/换绑状态；可选的“完整凭证导出”只在任务提交时明确打开后生成，内容包含换绑成功账号的 `access_token`。密码、TOTP、验证码和邮箱取码地址不会进入状态快照或普通日志。
+**GPT BindFlow** 是一套面向 ChatGPT / Codex 账号资产的**全链路纯协议自动化工作台**，集成了**协议换绑邮箱、换绑 2FA 并踢出旧设备、Web Session 获取与秒级刷新、全套餐优惠计划探查、原生半价 Plus CDK 充值、接码机联动与 Codex OAuth 凭证同步、以及六段式防重出货管理**。
 
-## 输入
+---
 
-登录文件每行：
+## 核心流水线架构
 
-```text
-邮箱----密码----BASE32_TOTP_SECRET
-```
-
-换绑文件每行：
-
-```text
-邮箱----HTTP(S)取码地址
-```
-
-两份文件按行配对。源邮箱登录验证码由后端按本机邮箱服务读取；换绑文件中的地址用于读取目标邮箱验证码。
-
-若登录流程额外要求源邮箱验证码，默认读取：
+采用严格互斥的 **3 阶段漏斗工作流**，每个账号所处阶段一目了然：
 
 ```text
-http://127.0.0.1:3211/api/mail/latest?email={email}
+导入源账号 (原邮箱----密码----原2FA)
+        │
+        ▼
+┌────────────────────────────┐
+│  ① 待加工                   │  协议登录（自动绕开原邮箱 OTP，走密码+2FA）
+│  换绑邮箱 → 换 2FA → 拿 Session │  → 冲突自动换邮自愈 → 清对话 + 全登出踢原号商
+└─────────────┬──────────────┘
+              │  自动探查全套餐优惠计划 (Plus / Go / Pro / Team)
+              ▼
+┌────────────────────────────┐
+│  ② 可充半价库               │  内置 CDK 卡密库（弹窗管理 / 批量测活 / 限额开通）
+│  原生半价开 Plus (PH5)      │  → 原子锁卡 → 失效自动跳过 → 充完自动同步到期日
+└─────────────┬──────────────┘
+              │  可选充完自动送接码机队列
+              ▼
+┌────────────────────────────┐
+│  ③ Plus 成品库              │  子状态筛选：已接码未导 / 待接码 / 未导出 / 已导出
+│  接码联动 → 同步 Codex → 出货 │  → 自动拉回接码成本 & Codex JSON → 六段式一键出库
+└────────────────────────────┘
 ```
 
-可以用环境变量 `ACCOUNT_PIPELINE_SOURCE_OTP_URL_TEMPLATE` 覆盖该模板；模板中保留 `{email}` 占位符即可。
+---
 
-## 运行环境
+## 核心功能一览
 
-- Python 3.10 或更高版本
-- Node.js（用于随目录迁入的 Sentinel QuickJS 运行时）
-- `requirements.txt` 中的 Python 包
+### 1. 严格顺序换绑流水线（先换邮箱 → 再换 2FA → 拿最新 Session）
+- **纯协议登录与自愈**：登录自动识别密码 + TOTP 通道，绕开旧邮箱二次验证；遇到 `email_already_linked` 冲突时自动标记并从选定池切换下一条可用新邮箱重试。
+- **硬拦截防误触**：后端强制校验必须先完成换绑邮箱（`email_rebound=1`），才允许执行换 2FA，杜绝顺序错乱。
+- **彻底隔离原号商**：换绑全新 2FA TOTP 密钥的同时，支持自动清空历史对话并全设备登出（Logout All）。
+- **1 秒刷新 Session**：支持用 Cookie 秒级刷新最新 `accessToken` 与套餐状态，无需重新走完整登录。
 
-`run.ps1` 会优先使用本目录 `.venv`，否则使用系统 `python`；缺少 Python 包时会按 `requirements.txt` 自动安装。离线环境可先准备 `.venv`，再加 `-SkipDependencyInstall` 启动。
+### 2. 微软 Outlook / iCloud 双新邮箱库存池
+- **独立双池管理**：折叠式导入面板，将 **微软 Outlook（四段式 OAuth2）** 与 **iCloud（HME 分享链接）** 分池独立管理，换绑时自由指定使用哪个池或自动混用。
+- **Outlook 原生取码**：支持 `邮箱----密码----client_id----refresh_token` 四段式卡密，内置 `IMAP XOAUTH2`（主）+ `Graph API`（备）双通道自动收 6 位验证码。
+- **iCloud 智能适配**：自动识别 `icloud.mida.vip/messages/...` 等 SPA 分享链接并转换为 JSON 取码接口，同时自动解析有效期。
+- **完整邮箱管理**：支持站内一键打开收件箱看邮件与高亮验证码、批量并发测活、单条复制原卡密、恢复可用、清理已用/失效/冲突。
 
-## 启动界面
+### 3. 全套餐优惠计划探查（不限于半价）
+- 基于 `/backend-api/accounts/check/v4-2023-04-27` 自动解析 `eligible_promo_campaigns` 下的**全部活动**，覆盖 **Plus / Go / Pro / Pro Lite / Team / Business** 的折扣比例、持续月数、免费试用天数、立减金额与 `campaign_id`。
+- 拿完 Session 自动触发探测，也支持单号/批量手动重探（遇 401 自动尝试 1s 刷 Cookie 后重试）。
 
-在项目根目录运行：
+### 4. 原生半价开 Plus 与内置 CDK 卡密库
+- **弹窗式 CDK 卡密库**：主工作台工具栏一键弹出管理（无需切页），支持批量去重导入、批量测活、按状态筛选（可用 / 使用中 / 已使用 / 已失效）、单条复制与清理。
+- **并发充值与限额控制**：支持自定义本次开通数量（如仅开前 N 个）或全开；原子锁定 CDK，遇到已用/无效卡密自动切换下一张（最多重试 3 次），开通成功后自动刷新 **Plus 到期日期**。
 
-```powershell
-cd .\standalone-email-change
-.\run.ps1
+### 5. 接码机联动（Codex Auto SMS Receiver）与 Codex 凭证同步
+- **一键推送并自动入队**：支持批量/单号推送至接码机并自动提交接码队列，支持「充完 Plus 自动送接码」开关。
+- **实时进度与日志同步**：前端后台每 5 秒自动静默轮询接码状态，实时更新每号接码阶段、报错原因、接码费用（`$USD / ¥CNY`）与顶部均摊成本，并自动追加进账号运行日志。
+- **Codex OAuth 凭证回传**：自动同步接码机生成的 `codex-<email>-plus.json` 凭证，支持列表胶囊一键复制、单号下载 `.json`、批量导出。
+
+### 6. Plus 成品库出货台与防重导出
+- **精准出货保护**：支持「仅导已接码」保护开关，确保只有满足 **已换邮箱 + 已换 2FA + 已开 Plus + 已接码 + 未导出** 的账号才会一键出库。
+- **按需提取与出货备注**：支持按 `1 / 3 / 5 / 10 / 全部` 或自定义数量提取，自动写入出货备注并标记「已导 ×N」（支持点击标签或菜单一键切换已导出/未导出）。
+- **多格式导出与对账单**：
+  - 默认六段式发货：`新邮箱----密码----2FA----邮箱密码----client_id----refresh_token`
+  - 精简三段式：`新邮箱----密码----2FA`
+  - Web Session JSON / Codex OAuth 凭证 JSON / `sessionToken` / `accessToken`
+  - 一键导出 **对账单 CSV**（UTF-8 BOM，含新旧邮箱、套餐、Plus 到期日、CDK、接码状态、接码成本、导出次数、备注）
+- **HTTP 环境全兼容复制**：所有复制按钮内置 `navigator.clipboard` + `execCommand('copy')` 双重兜底，非 HTTPS 环境下同样稳定复制。
+
+### 7. 代理池、内置二跳链式代理与运维安全
+- **内置单进程二跳链式代理**：支持本地 Clash/Mihomo 第一跳中转多条海外住宅代理，带 60s 坏节点自动冷却，一键启动并写入代理池，服务重启后自动拉起。
+- **完整系统配置**：支持协议模拟地区、并发数、重试次数、超时、自定义 UA、Sentinel SDK 版本与 PoW 尝试次数、代理池并发测活。
+- **管理员鉴权与热备份**：`auth_server.py` 提供基于 Cookie HMAC 的管理员密码登录保护；支持 SQLite 在线 `.backup()` 热备份一键下载 `.db` 快照。
+
+---
+
+## 快速部署
+
+### 环境要求
+- Python 3.10+（推荐 3.11）
+- Node.js（用于 Sentinel 运行时）
+- Linux / Windows 均可运行
+
+### 1. 安装依赖
+
+```bash
+git clone https://github.com/maile456/gpt-bindflow.git
+cd gpt-bindflow
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+pip install pyotp curl_cffi
 ```
 
-启动后打开 `http://127.0.0.1:9876/`。脚本只启动本目录的单一服务，所有运行时代码、静态资源和依赖清单都位于当前目录内。
+### 2. 配置环境变量（`.env`）
 
-## 命令行执行
+在项目根目录创建 `.env`（已被 `.gitignore` 忽略，切勿提交到仓库）：
 
-把两个文件放在本目录后运行：
-
-```powershell
-cd .\standalone-email-change
-.\run.ps1 -SourceFile .\login.txt -TargetFile .\change.txt
+```env
+WEBUI_PASSWORD=your_strong_admin_password
+WEBUI_SECRET_KEY=replace_with_random_hex_string
+BINDFLOW_HOST=0.0.0.0
+BINDFLOW_PORT=5065
 ```
 
-通过启动脚本也可以直接保存完整导出：
+> **提示**：请避免使用 `5060` 端口（Chrome/Edge 将 `5060` 视为 SIP 非安全端口并拦截 `ERR_UNSAFE_PORT`），推荐使用 `5065`。
 
-```powershell
-.\run.ps1 -SourceFile .\login.txt -TargetFile .\change.txt -CredentialExportFormat csv
+### 3. 启动服务
+
+```bash
+# 直接启动（带管理员密码保护 + 全链路工作台）
+.venv/bin/python auth_server.py
 ```
 
-也可以直接运行：
+#### systemd 后台常驻示例（Linux）
 
-```powershell
-python .\change_email_cli.py --source-file .\login.txt --target-file .\change.txt
+```ini
+[Unit]
+Description=GPT BindFlow Workbench
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/gpt-bindflow
+ExecStart=/opt/gpt-bindflow/.venv/bin/python /opt/gpt-bindflow/auth_server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
 ```
 
-参数只保留登录/取码/换绑/轮询所需的并发、OTP 等待时间、轮询间隔和请求超时。`--json` 输出最终脱敏结果；默认结果写入 `logs/`。不带 `SourceFile` 和 `TargetFile` 调用 `run.ps1` 时只启动界面。
+---
 
-任务出现结果后，点击“导出 CSV”或“导出 JSON”即可批量下载当前任务的全部结果。导出接口为：
+## 输入与导出格式参考
+
+| 用途 | 格式 |
+| :--- | :--- |
+| 导入源账号 | `原邮箱----密码----BASE32_2FA密钥` |
+| 导入 Outlook 邮箱池 | `新邮箱----邮箱密码----client_id----refresh_token` |
+| 导入 iCloud 邮箱池 | `新邮箱----https://icloud.mida.vip/messages/...` |
+| 默认六段式发货导出 | `新邮箱----密码----新2FA----邮箱密码----client_id----refresh_token` |
+
+---
+
+## 项目核心文件结构
 
 ```text
-GET /api/account-pipeline/runs/{run_id}/export?format=csv
-GET /api/account-pipeline/runs/{run_id}/export?format=json
+gpt-bindflow/
+├── auth_server.py         # 管理员登录鉴权入口、中间件与链式代理自启
+├── workbench_db.py        # SQLite WAL 持久化（账号 / 双邮箱池 / CDK 池 / 配置）
+├── workbench_engine.py    # 换绑流水线、优惠探查、原生半价开 Plus、5015 联动引擎
+├── workbench_api.py       # /api/wb/* REST API、收件箱、热备份、CSV 对账单
+├── static/index.html      # 暗色玻璃风一体化前端工作台
+├── backend_runtime/       # 底层换绑协议运行时
+├── tools/                 # 协议登录、邮箱取码与换绑核心工具
+└── requirements.txt       # Python 依赖清单
 ```
 
-## 换绑后的 access_token
+---
 
-任务在换绑验证返回 `changed` 后，会用本次登录创建的会话重新读取 `/api/auth/session`。若服务端返回新值，状态中的 `credential_refresh_status` 为 `refreshed`；若刷新端点暂时没有新值但登录 token 仍可用，则标记为 `login_token`。原始 token 和用于重建新账号凭证的密码/TOTP 只保存在该任务的内存白名单中，直到任务被清理。
+## 安全与免责声明
 
-网页会自动提交 `access_token_export: true`。任务完成并且至少有一条 token 时，结果区会启用：
-
-```text
-完整 CSV（含 access_token）
-完整 JSON（含 access_token）
-```
-
-对应接口为：
-
-```text
-GET /api/account-pipeline/runs/{run_id}/access-token-export?format=csv
-GET /api/account-pipeline/runs/{run_id}/access-token-export?format=json
-```
-
-需要 TXT 或只导出一种内容时，在同一路由增加参数：
-
-```text
-GET /api/account-pipeline/runs/{run_id}/access-token-export?format=txt&mode=access_token
-GET /api/account-pipeline/runs/{run_id}/access-token-export?format=txt&mode=new_account_credentials
-```
-
-`mode=access_token` 返回每行一个 token；`mode=new_account_credentials` 返回每行
-`新邮箱----密码----TOTP`。`format=json/csv` 在显式 mode 下也只包含所选字段；不传
-`mode` 保留旧版四列 JSON/CSV 兼容格式。`/credential-export` 是相同参数的短别名。
-
-命令行使用 `--credential-export-format`：
-
-```powershell
-python .\change_email_cli.py --source-file .\login.txt --target-file .\change.txt --credential-export-format csv
-python .\change_email_cli.py --source-file .\login.txt --target-file .\change.txt --credential-export-format json
-python .\change_email_cli.py --source-file .\login.txt --target-file .\change.txt --credential-export-mode access_token --credential-export-format txt
-python .\change_email_cli.py --source-file .\login.txt --target-file .\change.txt --credential-export-mode new_account_credentials --credential-export-format txt
-```
-
-`--access-token-export` 是 access_token/JSON 格式的快捷开关。`--credential-export-format`
-支持 `none/json/csv/txt`，`--credential-export-mode` 支持 `access_token` 和
-`new_account_credentials`。文件写入 `logs/`（或 `--result-dir` 指定的目录）；显式 mode
-的 TXT 是一行一条，方便批量导入。该文件等同于登录凭证，应只在本机保存并在使用后按本机凭据管理规则处理。
-
-### 网页 TXT 输出
-
-任务完成后，结果区的“导出内容”下拉框提供两种文本内容：
-
-```text
-只要 access_token    每行一个换绑后 access_token
-只要新账号凭证       每行：新邮箱----密码----TOTP
-```
-
-选择内容后可以直接点击“直接复制”，或点击“下载 TXT”保存批量文本。新账号凭证中的密码和 TOTP 按登录输入中对应源账号的值沿用；如果上游导出接口提供了新凭证字段，则优先采用接口返回值。TXT 文件使用 UTF-8 编码并按任务 ID 命名。原有的脱敏 CSV/JSON 和完整 CSV/JSON 按钮仍可用于需要结构化文件的场景。
-
-## 成功判据
-
-只有以下条件同时满足才返回退出码 `0`：任务终态完成、失败数为零、换绑阶段为 `ok`、结果为 `changed`、服务端验证字段为 `success=true`。邮箱占用、登录错误、验证码超时和验证错误会返回非零结果并保留阶段状态。
-
-修改 `change_email_cli.py`、`server.py` 或 `static/index.html` 后，停止旧进程并重新运行入口即可生效。
-
-## 已迁移的运行组件
-
-- `backend_runtime/`：协议登录、指纹、HTTP 会话、Sentinel、TOTP 校验和内存流水线。
-- `tools/`：邮箱验证码轮询及邮箱换绑请求实现的本地副本。
-- `server.py`：直接调用内嵌流水线，不经过第二个 HTTP 后端。
-- `requirements.txt` 与 `run.ps1`：独立依赖清单和单服务启动入口。
-
-运行产生的状态仅保存在当前进程内存中；脱敏运行记录位于本目录 `data/account_pipeline/web_runs/`，用户主动导出的结果位于 `logs/`。停止服务后可重新启动，但未完成的内存任务不会跨进程恢复。
+- `.env`、`data/`、`*.db*`、`*.log` 均已加入 `.gitignore`，请勿将包含账号凭证或数据库的文件提交至公开仓库。
+- 本项目仅供个人合法账号管理与自动化研究使用，请遵守相关服务条款。
