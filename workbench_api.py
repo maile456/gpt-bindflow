@@ -185,6 +185,7 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 "unexported_all": unexported_all,
                 "plus_unexported": plus_unexported,
                 "ship_ready_unexported": ship_ready_unexported,
+                "plus_exported": sum(1 for a in accs if _classify_stage(a) in {"stage_plus_sms", "stage_ship_ready"} and a.get("exported_at")),
                 "total_plus_cny": round(total_plus_cny, 2),
                 "total_sms_usd": round(total_sms_usd, 2),
                 "total_sms_cny": round(total_sms_cny, 2),
@@ -230,8 +231,20 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
             a["eff_plus_cost_cny"] = round(eff_plus_cny, 2)
             a["eff_sms_cost_cny"] = round(eff_sms_cny, 2)
             a["eff_total_cost_cny"] = round(eff_plus_cny + eff_sms_cny, 2)
-            if flt == "ship_ready_unexported":
+            if flt in {"stage_plus", "plus_all"}:
+                if sk not in {"stage_plus_sms", "stage_ship_ready"}:
+                    continue
+            elif flt in {"ship_ready_unexported", "plus_verified_unexported"}:
                 if sk != "stage_ship_ready" or a.get("exported_at"):
+                    continue
+            elif flt == "plus_sms_pending":
+                if sk != "stage_plus_sms":
+                    continue
+            elif flt == "plus_unexported":
+                if sk not in {"stage_plus_sms", "stage_ship_ready"} or a.get("exported_at"):
+                    continue
+            elif flt == "plus_exported":
+                if sk not in {"stage_plus_sms", "stage_ship_ready"} or not a.get("exported_at"):
                     continue
             elif flt in {"stage_prep", "stage_eligible", "stage_plus_sms", "stage_ship_ready", "stage_ineligible", "stage_failed"}:
                 if sk != flt:
@@ -371,6 +384,10 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
         fmt = str(payload.get("format") or "credentials").strip().lower()
         ids = payload.get("account_ids")
         only_unexported = bool(payload.get("only_unexported", False))
+        only_verified_plus = bool(payload.get("only_verified_plus", False))
+        only_plus = bool(payload.get("only_plus", False))
+        limit = int(payload.get("limit") or 0)
+        ship_note = str(payload.get("note") or "").strip()[:200]
         mark_exported = bool(payload.get("mark_exported", True))
         all_accs = db.list_accounts(include_secrets=True)
         id_set = set(str(x) for x in ids) if isinstance(ids, list) and ids else None
@@ -380,7 +397,13 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 continue
             if only_unexported and a.get("exported_at"):
                 continue
+            if only_verified_plus and not _is_ship_ready(a):
+                continue
+            if only_plus and not (str(a.get("plan_type") or "").lower() == "plus" or str(a.get("recharge_status") or "").lower() == "success"):
+                continue
             rows.append(a)
+        if limit > 0:
+            rows = rows[:limit]
         lines = []
         exported_ids = []
         for a in rows:
@@ -408,6 +431,9 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                     exported_ids.append(a["id"])
         if mark_exported and exported_ids:
             db.mark_exported(exported_ids, exported=True)
+        if ship_note and exported_ids:
+            for eid in exported_ids:
+                db.update_account(eid, note=ship_note)
         return {
             "ok": True,
             "count": len(lines),
@@ -964,6 +990,39 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
             content=str(acc["codex_json"]).encode("utf-8"),
             media_type="application/json",
             headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+
+    @router.get("/accounts/export-csv")
+    def export_accounts_csv(filter: str = "stage_plus"):
+        accs = db.list_accounts(include_secrets=False)
+        flt = str(filter or "stage_plus").strip().lower()
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["current_email", "source_email", "plan_type", "plus_active_until", "recharge_cdk", "sms_status", "sms_cost_usd", "sms_cost_cny", "export_count", "exported_at", "note", "updated_at"])
+        for a in accs:
+            sk = _classify_stage(a)
+            if flt in {"stage_plus", "plus_all"} and sk not in {"stage_plus_sms", "stage_ship_ready"}:
+                continue
+            w.writerow([
+                a.get("current_email", ""),
+                a.get("source_email", ""),
+                a.get("plan_type", ""),
+                a.get("plus_active_until", ""),
+                a.get("recharge_cdk", ""),
+                a.get("sms_status", ""),
+                a.get("sms_cost_usd", 0),
+                a.get("sms_cost_cny", 0),
+                a.get("export_count", 0),
+                a.get("exported_at", ""),
+                a.get("note", ""),
+                a.get("updated_at", ""),
+            ])
+        ts = time.strftime("%Y%m%d_%H%M%S")
+        data = ("\ufeff" + buf.getvalue()).encode("utf-8")
+        return Response(
+            content=data,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="bindflow_ledger_{ts}.csv"'},
         )
 
     return router

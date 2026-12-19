@@ -41,8 +41,9 @@
     .container{max-width:1380px;margin:18px auto 64px;padding:0 20px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
     .container>*{min-width:0;max-width:100%}
 
-    /* 4-stage pipeline header (exact 5020 ship-ready funnel) */
-    .stage-row{display:grid;grid-template-columns:1fr 16px 1fr 16px 1fr 16px 1fr 140px;gap:8px;align-items:stretch}
+    /* 3-stage pipeline header (exact 5020 layout) */
+    .stage-row{display:grid;grid-template-columns:1fr 18px 1fr 18px 1.15fr 142px;gap:9px;align-items:stretch}
+    .quick-num{padding:4px 8px!important;font-size:11.5px!important;background:rgba(15,23,42,.9)!important}
     .stage-arrow{display:grid;place-items:center;color:#475569;font-size:16px;font-weight:700}
     .stage-card{
       background:linear-gradient(180deg,rgba(23,35,58,.75),rgba(15,23,42,.92));
@@ -208,69 +209,108 @@
     <section id="panel-pipeline" style="display:grid;gap:14px">
       <div class="stage-row">
         <div class="stage-card" data-filter="stage_prep">
-          <div class="stage-top"><span class="stage-title">① 待换绑加工</span><span class="stage-num" id="cntPrep">0</span></div>
-          <div class="stage-desc">换邮箱 · 换 2FA · 拿 Session</div>
+          <div class="stage-top"><span class="stage-title">① 待加工</span><span class="stage-num" id="cntPrep">0</span></div>
+          <div class="stage-desc">未换邮箱 / 未换 2FA / 待拿 Session</div>
         </div>
         <div class="stage-arrow">→</div>
         <div class="stage-card warn" data-filter="stage_eligible">
-          <div class="stage-top"><span class="stage-title">② 待开 Plus</span><span class="stage-num" id="cntEligible">0</span></div>
-          <div class="stage-desc">有半价优惠 · 可用 CDK <b id="cntCdkCard">0</b></div>
+          <div class="stage-top"><span class="stage-title">② 可充半价库</span><span class="stage-num" id="cntEligible">0</span></div>
+          <div class="stage-desc">已验半价优惠 · 可用 CDK <b id="cntCdkCard">0</b> 张</div>
         </div>
         <div class="stage-arrow">→</div>
-        <div class="stage-card" data-filter="stage_plus_sms" style="border-color:rgba(168,85,247,.35)">
-          <div class="stage-top"><span class="stage-title">③ Plus 待接码</span><span class="stage-num" id="cntPlusSms" style="color:#c084fc">0</span></div>
-          <div class="stage-desc">已开 Plus · 待送 5015 接码</div>
-        </div>
-        <div class="stage-arrow">→</div>
-        <div class="stage-card good" data-filter="stage_ship_ready">
-          <div class="stage-top"><span class="stage-title">④ 🏆 可出货成品</span><span class="stage-num" id="cntShipReady">0</span></div>
-          <div class="stage-desc">换绑+2FA+Plus+已接码 · 未导出 <b id="cntShipUnexp">0</b></div>
+        <div class="stage-card good" data-filter="stage_plus">
+          <div class="stage-top">
+            <span class="stage-title">③ Plus 成品库</span>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="stage-num" id="cntPlusTotal">0</span>
+              <span class="b good" id="plusShipBadge">可出库 0</span>
+            </div>
+          </div>
+          <div class="stage-desc">已充 Plus · 未导出自动置顶</div>
         </div>
         <div class="stage-side">
-          <div class="mini-stat muted" data-filter="stage_ineligible"><span>无优惠 Free</span><b id="cntIneligible">0</b></div>
           <div class="mini-stat bad" data-filter="stage_failed"><span>异常</span><b id="cntFailed">0</b></div>
+          <div class="mini-stat muted" data-filter="stage_ineligible"><span>无资格</span><b id="cntIneligible">0</b></div>
           <div class="mini-stat all active" data-filter="all"><span>全部</span><b id="cntTotal">0</b></div>
         </div>
       </div>
 
       <div class="card">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
-          <div class="pills" id="filterPills" style="margin:0">
-            <button type="button" class="pill-btn active" data-filter="all">全部 (<span id="pillAll">0</span>)</button>
-            <button type="button" class="pill-btn" data-filter="ship_ready_unexported">🏆 未导出成品 (<span id="pillUnexp">0</span>)</button>
-            <button type="button" class="pill-btn" data-filter="email_done">已换绑邮箱 (<span id="pillEmail">0</span>)</button>
-            <button type="button" class="pill-btn" data-filter="sms_pending">待接码 (<span id="pillSmsPend">0</span>)</button>
-            <button type="button" class="pill-btn" data-filter="sms_done">已接码 (<span id="pillSmsDone">0</span>)</button>
+        <!-- Plus 成品库专属出货台 (exact 5020 design) -->
+        <div id="plusToolbar" hidden style="display:grid;gap:10px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <div class="pills" style="margin:0">
+              <button type="button" class="pill-btn" data-filter="stage_plus">全部 Plus</button>
+              <button type="button" class="pill-btn" data-filter="plus_verified_unexported">已接码未导 (<span id="pVerifiedUnexp">0</span>)</button>
+              <button type="button" class="pill-btn" data-filter="plus_sms_pending">待接码 (<span id="pSmsPend">0</span>)</button>
+              <button type="button" class="pill-btn" data-filter="plus_unexported">未导出 (<span id="pUnexp">0</span>)</button>
+              <button type="button" class="pill-btn" data-filter="plus_exported">已导出 (<span id="pExp">0</span>)</button>
+            </div>
+            <div class="toolbar">
+              <button type="button" class="warn" id="btnRepushSms">补推接码 (<span id="pRepushCnt">0</span>)</button>
+              <button type="button" id="btnSync5015Plus">同步接码</button>
+              <span class="chip" id="costSummaryChipPlus">接码总成本：$0.00 (¥0.00)</span>
+              <input type="text" id="searchInputPlus" class="search-box" style="min-width:190px" placeholder="搜索邮箱 / CDK / 备注…">
+            </div>
           </div>
-          <span class="chip" id="costSummaryChip" title="5015 接码总成本">接码总成本：$0.00 (¥0.00) · 均摊 ¥0.00/号</span>
+          <div class="toolbar" style="padding:8px 10px;border-radius:10px;background:rgba(7,13,25,.6);border:1px solid var(--border)">
+            <span style="font-size:12px;color:var(--muted)">提取</span>
+            <input type="number" id="extractCount" min="0" max="500" value="0" style="width:62px;height:30px;padding:2px 8px;text-align:center">
+            <span style="font-size:12px;color:var(--muted)">个</span>
+            <button type="button" class="quick-num" onclick="setExtractCount(1)">1</button>
+            <button type="button" class="quick-num" onclick="setExtractCount(3)">3</button>
+            <button type="button" class="quick-num" onclick="setExtractCount(5)">5</button>
+            <button type="button" class="quick-num" onclick="setExtractCount(10)">10</button>
+            <button type="button" class="quick-num" onclick="setExtractCount(0)">全部</button>
+            <input type="text" id="extractNote" placeholder="出货备注 (可选)" style="width:155px;height:30px;padding:3px 9px;font-size:12px">
+            <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:#cbd5e1;white-space:nowrap"><input type="checkbox" id="extractOnlyVerified" checked> 仅导已接码</label>
+            <button type="button" class="primary" id="btnQuickCopyPlus">⚡ 复制全部已接码未导 (<span id="pQuickCopyCnt">0</span>)</button>
+            <button type="button" id="btnOpenExportPlus">自定义导出</button>
+            <a href="/api/wb/accounts/export-csv?filter=stage_plus" style="text-decoration:none"><button type="button">对账单 CSV</button></a>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted)">已开启「仅导已接码」保护：只有已换绑 + 已换 2FA + 接码机验证完成的 Plus 才会被一键复制出库；未接码 Plus 可点「补推接码」排队。</div>
         </div>
 
-        <div class="toolbar">
-          <button type="button" class="primary" id="btnOpenImport">＋ 导入账号</button>
-          <select id="targetPoolSelect" title="选择换绑时自动分配的新邮箱池" style="width:auto;height:33px;padding:4px 10px;font-size:12px;border-color:rgba(59,130,246,.45);color:#93c5fd">
-            <option value="outlook">换绑池：微软 Outlook (0)</option>
-            <option value="icloud">换绑池：iCloud (0)</option>
-            <option value="auto">换绑池：自动混用 (0)</option>
-          </select>
-          <button type="button" class="good" id="btnRunFull" title="按顺序执行：换绑邮箱 → 换 2FA → 拿 Session">🚀 换绑流水线(邮箱+2FA)</button>
-          <button type="button" id="btnRunEmail">✉ 换绑邮箱</button>
-          <button type="button" class="warn" id="btnRunTotp">🔐 换 2FA</button>
-          <button type="button" id="btnRunSession">🔑 拿 Session</button>
-          <button type="button" class="warn" id="btnProbePromos">🎁 查优惠</button>
-          <button type="button" class="danger" id="btnStop" hidden>⏹ 停止换绑</button>
-          <button type="button" class="warn" id="btnRetryFailed">🔁 重跑失败</button>
-          <span style="display:inline-flex;align-items:center;gap:5px;padding:2px 6px;border-radius:10px;border:1px solid rgba(16,185,129,.35);background:rgba(16,185,129,.08)">
-            <input type="number" id="rechargeLimitInput" min="1" max="500" placeholder="全开" title="限制本次开通半价 Plus 的数量，留空为全部" style="width:62px;height:27px;padding:2px 7px;font-size:12px;text-align:center">
-            <button type="button" class="good" id="btnRechargePlus" style="padding:5px 10px">开半价 Plus</button>
-            <button type="button" id="btnOpenCdks" style="padding:5px 9px;font-size:12px">🎫 CDK (<span id="cntCdkAvail">0</span>)</button>
-            <button type="button" class="danger" id="btnStopRecharge" style="padding:5px 9px" hidden>⏹ 停充</button>
-          </span>
-          <button type="button" class="primary" id="btnPush5015">📱 送5015接码</button>
-          <button type="button" id="btnSync5015">🔄 同步接码</button>
-          <button type="button" id="btnOpenExport">📤 导出 / 复制</button>
-          <button type="button" id="btnReset">恢复待加工</button>
-          <button type="button" class="danger" id="btnDelete">删除选中</button>
-          <input type="text" id="searchInput" class="search-box" style="width:auto" placeholder="搜索邮箱 / 套餐 / 状态…">
+        <!-- 通用流水线加工工具栏 (待加工 / 可充半价 / 异常 / 全部) -->
+        <div id="generalToolbar">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+            <div class="pills" id="filterPills" style="margin:0">
+              <button type="button" class="pill-btn active" data-filter="all">全部 (<span id="pillAll">0</span>)</button>
+              <button type="button" class="pill-btn" data-filter="plus_verified_unexported">已接码未导 (<span id="pillUnexp">0</span>)</button>
+              <button type="button" class="pill-btn" data-filter="email_done">已换绑邮箱 (<span id="pillEmail">0</span>)</button>
+              <button type="button" class="pill-btn" data-filter="plus_sms_pending">待接码 (<span id="pillSmsPend">0</span>)</button>
+              <button type="button" class="pill-btn" data-filter="sms_done">已接码 (<span id="pillSmsDone">0</span>)</button>
+            </div>
+            <span class="chip" id="costSummaryChip" title="5015 接码总成本">接码总成本：$0.00 (¥0.00) · 均摊 ¥0.00/号</span>
+          </div>
+
+          <div class="toolbar">
+            <button type="button" class="primary" id="btnOpenImport">＋ 导入账号</button>
+            <select id="targetPoolSelect" title="选择换绑时自动分配的新邮箱池" style="width:auto;height:33px;padding:4px 10px;font-size:12px;border-color:rgba(59,130,246,.45);color:#93c5fd">
+              <option value="outlook">换绑池：微软 Outlook (0)</option>
+              <option value="icloud">换绑池：iCloud (0)</option>
+              <option value="auto">换绑池：自动混用 (0)</option>
+            </select>
+            <button type="button" class="good" id="btnRunFull" title="按顺序执行：换绑邮箱 → 换 2FA → 拿 Session">🚀 换绑流水线(邮箱+2FA)</button>
+            <button type="button" id="btnRunEmail">✉ 换绑邮箱</button>
+            <button type="button" class="warn" id="btnRunTotp">🔐 换 2FA</button>
+            <button type="button" id="btnRunSession">🔑 拿 Session</button>
+            <button type="button" class="warn" id="btnProbePromos">🎁 查优惠</button>
+            <button type="button" class="danger" id="btnStop" hidden>⏹ 停止换绑</button>
+            <button type="button" class="warn" id="btnRetryFailed">🔁 重跑失败</button>
+            <span style="display:inline-flex;align-items:center;gap:5px;padding:2px 6px;border-radius:10px;border:1px solid rgba(16,185,129,.35);background:rgba(16,185,129,.08)">
+              <input type="number" id="rechargeLimitInput" min="1" max="500" placeholder="全开" title="限制本次开通半价 Plus 的数量，留空为全部" style="width:62px;height:27px;padding:2px 7px;font-size:12px;text-align:center">
+              <button type="button" class="good" id="btnRechargePlus" style="padding:5px 10px">开半价 Plus</button>
+              <button type="button" id="btnOpenCdks" style="padding:5px 9px;font-size:12px">🎫 CDK (<span id="cntCdkAvail">0</span>)</button>
+              <button type="button" class="danger" id="btnStopRecharge" style="padding:5px 9px" hidden>⏹ 停充</button>
+            </span>
+            <button type="button" class="primary" id="btnPush5015">📱 送5015接码</button>
+            <button type="button" id="btnSync5015">🔄 同步接码</button>
+            <button type="button" id="btnOpenExport">📤 导出 / 复制</button>
+            <button type="button" id="btnReset">恢复待加工</button>
+            <button type="button" class="danger" id="btnDelete">删除选中</button>
+            <input type="text" id="searchInput" class="search-box" style="width:auto" placeholder="搜索邮箱 / 套餐 / 状态…">
+          </div>
         </div>
 
         <div class="prog-wrap" id="progWrap" hidden>
@@ -680,41 +720,108 @@
       };
     });
 
+    const PLUS_FILTERS = new Set(['stage_plus', 'plus_verified_unexported', 'plus_sms_pending', 'plus_unexported', 'plus_exported']);
     function setFilter(f){
       currentFilter = f;
+      const inPlus = PLUS_FILTERS.has(f);
+      if($('plusToolbar')) $('plusToolbar').hidden = !inPlus;
+      if($('generalToolbar')) $('generalToolbar').hidden = inPlus;
       document.querySelectorAll('[data-filter]').forEach(el => {
-        el.classList.toggle('active', el.dataset.filter === f);
+        const df = el.dataset.filter;
+        const active = (df === f) || (inPlus && df === 'stage_plus' && el.classList.contains('stage-card'));
+        el.classList.toggle('active', active);
       });
       loadAccounts();
     }
     document.querySelectorAll('[data-filter]').forEach(el => el.onclick = () => setFilter(el.dataset.filter));
-    $('searchInput').oninput = () => loadAccounts();
+    $('searchInput').oninput = () => { if($('searchInputPlus')) $('searchInputPlus').value = $('searchInput').value; loadAccounts(); };
+    if($('searchInputPlus')) $('searchInputPlus').oninput = () => { $('searchInput').value = $('searchInputPlus').value; loadAccounts(); };
+
+    window.setExtractCount = (n) => {
+      if($('extractCount')) $('extractCount').value = n;
+      updateQuickCopyBtnText();
+    };
+    let lastOverviewCounts = {};
+    function updateQuickCopyBtnText(){
+      const n = Number($('extractCount')?.value || 0);
+      const onlyVer = $('extractOnlyVerified')?.checked ?? true;
+      const avail = onlyVer ? (lastOverviewCounts.ship_ready_unexported ?? 0) : (lastOverviewCounts.plus_unexported ?? 0);
+      const btn = $('btnQuickCopyPlus');
+      if(!btn) return;
+      const label = onlyVer ? '已接码未导' : '未导Plus';
+      btn.innerHTML = n > 0 ? `⚡ 提取并复制 ${n} 个${label} (剩 ${avail})` : `⚡ 复制全部${label} (<span id="pQuickCopyCnt">${avail}</span>)`;
+    }
+    if($('extractCount')) $('extractCount').oninput = updateQuickCopyBtnText;
+    if($('extractOnlyVerified')) $('extractOnlyVerified').onchange = updateQuickCopyBtnText;
+    if($('btnOpenExportPlus')) $('btnOpenExportPlus').onclick = () => { $('expPreview').value = ''; $('dlgExport').showModal(); };
+    if($('btnSync5015Plus')) $('btnSync5015Plus').onclick = () => $('btnSync5015').click();
+    if($('btnRepushSms')) $('btnRepushSms').onclick = async () => {
+      try{
+        const d = await api('/api/wb/accounts?filter=plus_sms_pending');
+        const ids = (d.accounts || []).map(x => x.id);
+        if(!ids.length) return toast('当前没有待接码的 Plus 账号');
+        await pushIds(ids, '5015', {auto_submit: true});
+      }catch(e){ toast(e.message); }
+    };
+    if($('btnQuickCopyPlus')) $('btnQuickCopyPlus').onclick = async () => {
+      try{
+        const lim = Number($('extractCount')?.value || 0);
+        const note = ($('extractNote')?.value || '').trim();
+        const onlyVer = $('extractOnlyVerified')?.checked ?? true;
+        const d = await api('/api/wb/accounts/export', {
+          method: 'POST',
+          body: JSON.stringify({
+            format: 'full_with_url',
+            account_ids: selOrAll(),
+            only_unexported: true,
+            only_verified_plus: onlyVer,
+            only_plus: !onlyVer,
+            limit: lim > 0 ? lim : 0,
+            note,
+            mark_exported: true,
+          }),
+        });
+        if(!d.count) return toast(onlyVer ? '没有可出库的「已接码未导」Plus 成品' : '没有未导出的 Plus 账号');
+        await navigator.clipboard.writeText(d.content);
+        toast(`已一键复制 ${d.count} 个成品（六段式）并标记已导出${note ? ` · 备注: ${note}` : ''}`);
+        refreshAll();
+      }catch(e){ toast('出库失败：' + e.message); }
+    };
 
     async function loadOverview(){
       const d = await api('/api/wb/overview');
       const c = d.counts, p = d.pipeline;
+      lastOverviewCounts = c || {};
       const cdks = d.cdks || {available:0, total:0};
       const rch = d.recharge || {running:false, done:0, total:0, ok:0, fail:0};
       $('cntPrep').textContent = c.stage_prep ?? 0;
       $('cntEligible').textContent = c.stage_eligible ?? 0;
-      $('cntPlusSms').textContent = c.stage_plus_sms ?? 0;
-      $('cntShipReady').textContent = c.stage_ship_ready ?? 0;
+      $('cntPlusTotal').textContent = c.stage_plus ?? 0;
       $('cntIneligible').textContent = c.stage_ineligible ?? 0;
       $('cntFailed').textContent = c.stage_failed ?? c.failed ?? 0;
       $('cntTotal').textContent = c.total ?? 0;
       $('cntCdkCard').textContent = cdks.available || 0;
-      $('cntShipUnexp').textContent = c.ship_ready_unexported ?? 0;
+      const shipCnt = c.ship_ready_unexported ?? 0;
+      if($('plusShipBadge')){
+        $('plusShipBadge').textContent = shipCnt > 0 ? `可出库 ${shipCnt}` : '暂无可出库';
+        $('plusShipBadge').className = 'b ' + (shipCnt > 0 ? 'good' : '');
+      }
+      if($('pVerifiedUnexp')) $('pVerifiedUnexp').textContent = shipCnt;
+      if($('pSmsPend')) $('pSmsPend').textContent = c.sms_pending ?? 0;
+      if($('pRepushCnt')) $('pRepushCnt').textContent = c.sms_pending ?? 0;
+      if($('pUnexp')) $('pUnexp').textContent = c.plus_unexported ?? 0;
+      if($('pExp')) $('pExp').textContent = c.plus_exported ?? 0;
+      updateQuickCopyBtnText();
       if($('pillAll')) $('pillAll').textContent = c.total ?? 0;
-      if($('pillUnexp')) $('pillUnexp').textContent = c.ship_ready_unexported ?? 0;
+      if($('pillUnexp')) $('pillUnexp').textContent = shipCnt;
       if($('pillEmail')) $('pillEmail').textContent = c.email_done ?? 0;
       if($('pillSmsPend')) $('pillSmsPend').textContent = c.sms_pending ?? 0;
       if($('pillSmsDone')) $('pillSmsDone').textContent = c.sms_done ?? 0;
-      if($('costSummaryChip')){
-        const su = Number(c.total_sms_usd || 0).toFixed(2);
-        const sc = Number(c.total_sms_cny || 0).toFixed(2);
-        const avg = Number(c.avg_sms_cny || 0).toFixed(2);
-        $('costSummaryChip').textContent = `接码总成本：$${su} (¥${sc}) · 均摊 ¥${avg}/号`;
-      }
+      const su = Number(c.total_sms_usd || 0).toFixed(2);
+      const sc = Number(c.total_sms_cny || 0).toFixed(2);
+      const avg = Number(c.avg_sms_cny || 0).toFixed(2);
+      if($('costSummaryChip')) $('costSummaryChip').textContent = `接码总成本：$${su} (¥${sc}) · 均摊 ¥${avg}/号`;
+      if($('costSummaryChipPlus')) $('costSummaryChipPlus').textContent = `接码总成本：$${su} (¥${sc})`;
       if($('cntCdkAvail')) $('cntCdkAvail').textContent = cdks.available || 0;
       if($('cdkAvailBadge')) $('cdkAvailBadge').textContent = `可用 ${cdks.available||0} / 总 ${cdks.total||0}`;
       if($('btnStopRecharge')) $('btnStopRecharge').hidden = !rch.running;
