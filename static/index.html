@@ -782,7 +782,7 @@
           }),
         });
         if(!d.count) return toast(onlyVer ? '没有可出库的「已接码未导」Plus 成品' : '没有未导出的 Plus 账号');
-        await navigator.clipboard.writeText(d.content);
+        await copyRaw(d.content);
         toast(`已一键复制 ${d.count} 个成品（六段式）并标记已导出${note ? ` · 备注: ${note}` : ''}`);
         refreshAll();
       }catch(e){ toast('出库失败：' + e.message); }
@@ -967,12 +967,14 @@
           ${subLine ? `<div class="email-sub" style="max-width:260px;word-break:break-word;color:${isFailed?'#fca5a5':'var(--muted)'}">${esc(subLine)}</div>` : ''}
         `;
 
-        // Col 5: Exact 5020-style 4 crisp buttons + "..." menu
+        // Col 5: 4 most-used distinct buttons + "..." overflow menu (no redundant 账密)
         const primaryAction = !a.email_rebound
           ? `<button type="button" class="good" onclick="runIds(['${esc(a.id)}'],'full')">换绑</button>`
           : (!isPlus && a.promos && a.promos.length)
             ? `<button type="button" class="good" onclick="rechargePlusIds(['${esc(a.id)}'])">开Plus</button>`
-            : `<button type="button" class="good" onclick="copyRowDelivery('${esc(a.id)}')">账密</button>`;
+            : (isPlus && !a.sms_verified)
+              ? `<button type="button" class="good" onclick="pushIds(['${esc(a.id)}'],'5015',{auto_submit:true})">送接码</button>`
+              : `<button type="button" class="good" onclick="refreshSess1s('${esc(a.id)}')">1s刷</button>`;
 
         return `<tr>
           <td><input type="checkbox" class="row-chk" data-id="${esc(a.id)}" ${chk}></td>
@@ -1150,9 +1152,25 @@
       selectedIds.clear(); toast('已删除'); refreshAll();
     };
 
+    async function copyRaw(txt){
+      if(navigator.clipboard && window.isSecureContext){
+        await navigator.clipboard.writeText(txt);
+        return;
+      }
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if(!ok) throw new Error('浏览器禁止了自动复制，请手动全选复制');
+    }
     async function copyText(txt, label){
       if(!txt) return toast('内容为空');
-      await navigator.clipboard.writeText(txt);
+      await copyRaw(txt);
       toast('已复制 ' + label);
     }
     window.openMaterial = async (id) => {
@@ -1216,7 +1234,7 @@
           a.download = `bindflow-${$('expFmt').value}-${d.count}.txt`; a.click();
           toast(`已下载 ${d.count} 条`);
         }else{
-          await navigator.clipboard.writeText(d.content);
+          await copyRaw(d.content);
           toast(`已导出并复制 ${d.count} 条`);
         }
         refreshAll();
@@ -1575,7 +1593,7 @@
       try{
         const d = await api('/api/wb/targets/export', {method:'POST', body:JSON.stringify({pool: currentPoolTab, only_available: true, ids: selTargetIds()})});
         if(!d.count) return toast('当前没有可导出的可用邮箱');
-        await navigator.clipboard.writeText(d.content);
+        await copyRaw(d.content);
         toast(`已复制 ${d.count} 条可用邮箱原卡密`);
       }catch(e){ toast(e.message); }
     };
