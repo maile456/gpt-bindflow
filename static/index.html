@@ -56,11 +56,13 @@
     .stage-card.good .stage-num{color:#4ade80}
     .stage-card.warn .stage-num{color:#fbbf24}
     .stage-desc{font-size:11px;color:var(--muted)}
-    .stage-side{display:grid;gap:8px}
+    .stage-side{display:grid;gap:6px}
     .mini-stat{
-      display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:10px;
-      border:1px solid var(--border);background:rgba(15,23,42,.88);cursor:pointer;font-size:12px;font-weight:600;
+      display:flex;align-items:center;justify-content:space-between;padding:6px 11px;border-radius:9px;
+      border:1px solid var(--border);background:rgba(15,23,42,.88);cursor:pointer;font-size:12px;font-weight:600;transition:all .14s;
     }
+    .mini-stat:hover,.mini-stat.active{border-color:#3b82f6;box-shadow:0 0 0 1px rgba(59,130,246,.35)}
+    .mini-stat.muted{border-color:rgba(148,163,184,.25);color:#cbd5e1}
     .mini-stat.bad{border-color:rgba(239,68,68,.35);color:#fca5a5}
     .mini-stat.all{border-color:rgba(59,130,246,.4);color:#93c5fd}
 
@@ -192,38 +194,34 @@
     <!-- TAB 1: PIPELINE -->
     <section id="panel-pipeline" style="display:grid;gap:14px">
       <div class="stage-row">
-        <div class="stage-card" data-filter="pending">
-          <div class="stage-top"><span class="stage-title">① 待加工</span><span class="stage-num" id="cntPending">0</span></div>
-          <div class="stage-desc">新导入 / 等待换绑邮箱与 2FA</div>
+        <div class="stage-card" data-filter="stage_prep">
+          <div class="stage-top"><span class="stage-title">① 待换绑加工</span><span class="stage-num" id="cntPrep">0</span></div>
+          <div class="stage-desc">待换邮箱 · 换 2FA · 拿 Session</div>
         </div>
         <div class="stage-arrow">→</div>
-        <div class="stage-card warn" data-filter="email_done">
-          <div class="stage-top"><span class="stage-title">② 已换绑邮箱</span><span class="stage-num" id="cntEmail">0</span></div>
-          <div class="stage-desc">已换新邮箱 · 2FA已换 <b id="cntTotp">0</b> · Session <b id="cntSess">0</b></div>
+        <div class="stage-card warn" data-filter="stage_eligible">
+          <div class="stage-top"><span class="stage-title">② 待开 Plus（有优惠）</span><span class="stage-num" id="cntEligible">0</span></div>
+          <div class="stage-desc">已换绑且带优惠 · 可用 CDK <b id="cntCdkCard">0</b></div>
         </div>
         <div class="stage-arrow">→</div>
-        <div class="stage-card good" data-filter="finished">
-          <div class="stage-top"><span class="stage-title">③ 成品库</span><span class="stage-num" id="cntFinished">0</span></div>
-          <div class="stage-desc">邮箱+2FA+Session全就绪 · 未导出 <b id="cntUnexp">0</b></div>
+        <div class="stage-card good" data-filter="stage_plus">
+          <div class="stage-top"><span class="stage-title">③ Plus 成品库</span><span class="stage-num" id="cntPlusStage">0</span></div>
+          <div class="stage-desc">已开 Plus · 未导出 <b id="cntPlusUnexp">0</b> · 已接码 <b id="cntSmsDoneCard">0</b></div>
         </div>
         <div class="stage-side">
-          <div class="mini-stat bad" data-filter="failed"><span>异常</span><b id="cntFailed">0</b></div>
-          <div class="mini-stat all" data-filter="all"><span>全部</span><b id="cntTotal">0</b></div>
+          <div class="mini-stat muted" data-filter="stage_ineligible"><span>无优惠 Free</span><b id="cntIneligible">0</b></div>
+          <div class="mini-stat bad" data-filter="stage_failed"><span>异常</span><b id="cntFailed">0</b></div>
+          <div class="mini-stat all active" data-filter="all"><span>全部</span><b id="cntTotal">0</b></div>
         </div>
       </div>
 
       <div class="card">
         <div class="pills" id="filterPills">
-          <button type="button" class="pill-btn active" data-filter="all">全部</button>
-          <button type="button" class="pill-btn" data-filter="pending">待加工</button>
-          <button type="button" class="pill-btn" data-filter="email_done">已换绑邮箱</button>
-          <button type="button" class="pill-btn" data-filter="totp_done">已换2FA</button>
-          <button type="button" class="pill-btn" data-filter="session_done">有Session</button>
-          <button type="button" class="pill-btn" data-filter="has_promo">🎁 有优惠 (<span id="cntPromo">0</span>)</button>
-          <button type="button" class="pill-btn" data-filter="plus_done">💎 已开Plus (<span id="cntPlus">0</span>)</button>
-          <button type="button" class="pill-btn" data-filter="finished">成品库</button>
-          <button type="button" class="pill-btn" data-filter="unexported">未导出成品</button>
-          <button type="button" class="pill-btn" data-filter="failed">异常</button>
+          <button type="button" class="pill-btn active" data-filter="all">全部 (<span id="pillAll">0</span>)</button>
+          <button type="button" class="pill-btn" data-filter="unexported_ready">未导出 (<span id="pillUnexp">0</span>)</button>
+          <button type="button" class="pill-btn" data-filter="email_done">已换绑邮箱 (<span id="pillEmail">0</span>)</button>
+          <button type="button" class="pill-btn" data-filter="sms_pending">待接码 (<span id="pillSmsPend">0</span>)</button>
+          <button type="button" class="pill-btn" data-filter="sms_done">已接码 (<span id="pillSmsDone">0</span>)</button>
         </div>
 
         <div class="toolbar">
@@ -660,18 +658,22 @@
     async function loadOverview(){
       const d = await api('/api/wb/overview');
       const c = d.counts, p = d.pipeline;
-      $('cntPending').textContent = c.pending;
-      $('cntEmail').textContent = c.email_done;
-      $('cntTotp').textContent = c.totp_done;
-      $('cntSess').textContent = c.session_done;
-      $('cntFinished').textContent = c.finished;
-      $('cntUnexp').textContent = c.unexported_finished;
-      $('cntFailed').textContent = c.failed;
-      $('cntTotal').textContent = c.total;
-      if($('cntPromo')) $('cntPromo').textContent = c.promo_hit || 0;
-      if($('cntPlus')) $('cntPlus').textContent = c.plus_done || 0;
       const cdks = d.cdks || {available:0, total:0};
       const rch = d.recharge || {running:false, done:0, total:0, ok:0, fail:0};
+      $('cntPrep').textContent = c.stage_prep ?? 0;
+      $('cntEligible').textContent = c.stage_eligible ?? 0;
+      $('cntPlusStage').textContent = c.stage_plus ?? 0;
+      $('cntIneligible').textContent = c.stage_ineligible ?? 0;
+      $('cntFailed').textContent = c.stage_failed ?? c.failed ?? 0;
+      $('cntTotal').textContent = c.total ?? 0;
+      $('cntCdkCard').textContent = cdks.available || 0;
+      $('cntPlusUnexp').textContent = c.plus_unexported ?? 0;
+      $('cntSmsDoneCard').textContent = c.sms_done ?? 0;
+      if($('pillAll')) $('pillAll').textContent = c.total ?? 0;
+      if($('pillUnexp')) $('pillUnexp').textContent = c.unexported_all ?? 0;
+      if($('pillEmail')) $('pillEmail').textContent = c.email_done ?? 0;
+      if($('pillSmsPend')) $('pillSmsPend').textContent = c.sms_pending ?? 0;
+      if($('pillSmsDone')) $('pillSmsDone').textContent = c.sms_done ?? 0;
       if($('cntCdkAvail')) $('cntCdkAvail').textContent = cdks.available || 0;
       if($('cdkAvailBadge')) $('cdkAvailBadge').textContent = `可用 ${cdks.available||0} / 总 ${cdks.total||0}`;
       if($('btnStopRecharge')) $('btnStopRecharge').hidden = !rch.running;

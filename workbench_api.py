@@ -94,6 +94,29 @@ def _format_delivery_line(acc: dict[str, Any]) -> str:
     return f"{base}----{cu}"
 
 
+
+def _classify_stage(a: dict[str, Any]) -> str:
+    """Mutually exclusive pipeline stage for each account (5020-style strict funnel):
+    1. stage_plus:       Already Plus (plan_type=='plus' or recharge_status=='success')
+    2. stage_failed:     status=='failed' or recharge_status=='failed'
+    3. stage_prep:       Not yet finished rebind/session (missing email_rebound or totp_rebound or session)
+    4. stage_eligible:   Rebound & session ready, has promo offer(s), waiting for Half-Price Plus
+    5. stage_ineligible: Rebound & session ready, checked and no promo offer (plain Free)
+    """
+    is_plus = str(a.get("plan_type") or "").lower() == "plus" or str(a.get("recharge_status") or "").lower() == "success"
+    if is_plus:
+        return "stage_plus"
+    if a.get("status") == "failed" or str(a.get("recharge_status") or "").lower() == "failed":
+        return "stage_failed"
+    is_ready = bool(int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0) and int(a.get("session_ready") or 0))
+    if not is_ready:
+        return "stage_prep"
+    promos = a.get("promos") or []
+    if promos:
+        return "stage_eligible"
+    return "stage_ineligible"
+
+
 def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, chain_mgr: Any = None) -> APIRouter:
     router = APIRouter(prefix="/api/wb", tags=["workbench"])
 
@@ -117,6 +140,14 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
             if int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0) and int(a.get("session_ready") or 0)
             and not a.get("exported_at")
         )
+        st_counts = {"stage_prep": 0, "stage_eligible": 0, "stage_plus": 0, "stage_ineligible": 0, "stage_failed": 0}
+        for a in accs:
+            sk = _classify_stage(a)
+            st_counts[sk] = st_counts.get(sk, 0) + 1
+        unexported_all = sum(1 for a in accs if not a.get("exported_at") and _classify_stage(a) in {"stage_eligible", "stage_plus", "stage_ineligible"})
+        plus_unexported = sum(1 for a in accs if _classify_stage(a) == "stage_plus" and not a.get("exported_at"))
+        sms_done = sum(1 for a in accs if "已接码" in str(a.get("sms_status") or ""))
+        sms_pending = sum(1 for a in accs if _classify_stage(a) == "stage_plus" and "已接码" not in str(a.get("sms_status") or ""))
         return {
             "ok": True,
             "counts": {
@@ -125,12 +156,17 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 "running": running,
                 "finished": finished,
                 "unexported_finished": unexported_finished,
+                "unexported_all": unexported_all,
+                "plus_unexported": plus_unexported,
+                "sms_done": sms_done,
+                "sms_pending": sms_pending,
                 "failed": failed,
                 "email_done": email_done,
                 "totp_done": totp_done,
                 "session_done": sess_done,
                 "promo_hit": sum(1 for a in accs if a.get("promos")),
-                "plus_done": sum(1 for a in accs if str(a.get("plan_type") or "").lower() == "plus"),
+                "plus_done": st_counts["stage_plus"],
+                **st_counts,
                 "partial": max(0, total - pending - finished - failed),
             },
             "pipeline": engine.status(),
@@ -152,7 +188,21 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 and int(a.get("totp_rebound") or 0)
                 and int(a.get("session_ready") or 0)
             )
-            if flt == "pending" and a.get("status") != "pending":
+            sk = _classify_stage(a)
+            a["pipeline_stage"] = sk
+            if flt in {"stage_prep", "stage_eligible", "stage_plus", "stage_ineligible", "stage_failed"}:
+                if sk != flt:
+                    continue
+            elif flt == "sms_done":
+                if "已接码" not in str(a.get("sms_status") or ""):
+                    continue
+            elif flt == "sms_pending":
+                if sk != "stage_plus" or "已接码" in str(a.get("sms_status") or ""):
+                    continue
+            elif flt == "unexported_ready":
+                if a.get("exported_at") or sk not in {"stage_eligible", "stage_plus", "stage_ineligible"}:
+                    continue
+            elif flt == "pending" and a.get("status") != "pending":
                 continue
             elif flt == "finished" and not is_fin:
                 continue
