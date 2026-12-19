@@ -863,6 +863,13 @@
       const p = n => String(n).padStart(2, '0');
       return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
     }
+    window.toggleExported = async (id, exported) => {
+      try{
+        await api('/api/wb/accounts/mark-exported', {method:'POST', body:JSON.stringify({account_ids:[id], exported: !!exported})});
+        toast(exported ? '已标记为已导出' : '已恢复为未导出');
+        refreshAll();
+      }catch(e){ toast(e.message); }
+    };
     window.copyRowDelivery = async (id) => {
       try{
         const d = await api(`/api/wb/accounts/${encodeURIComponent(id)}/material`);
@@ -893,6 +900,7 @@
         `<button type="button" onclick="closeRowMenu();pushIds(['${esc(id)}'],'5015',{auto_submit:true})">送 5015 接码</button>`,
         a.has_codex ? `<button type="button" onclick="closeRowMenu();copyRowCodex('${esc(id)}')">复制 Codex 凭证 JSON</button>` : '',
         a.has_codex ? `<button type="button" onclick="closeRowMenu();window.open('/api/wb/accounts/${encodeURIComponent(id)}/codex-download','_blank')">下载 Codex .json</button>` : '',
+        `<button type="button" onclick="closeRowMenu();toggleExported('${esc(id)}',${a.exported_at ? 'false' : 'true'})">${a.exported_at ? '取消已导出标记' : '手动标记已导出'}</button>`,
         `<button type="button" onclick="closeRowMenu();editNote('${esc(id)}')">编辑备注</button>`,
         `<div class="ctx-sep"></div>`,
         `<button type="button" class="danger-item" onclick="closeRowMenu();deleteOne('${esc(id)}','${esc(a.current_email)}')">删除账号</button>`,
@@ -986,7 +994,7 @@
             <div class="badges">
               ${a.email_rebound ? `<span class="b good">已换邮</span>` : `<span class="b">未换邮</span>`}
               ${a.totp_rebound ? `<span class="b good">已换2FA</span>` : `<span class="b">原2FA</span>`}
-              ${a.exported_at ? `<span class="b blue">已导 ×${a.export_count||1}</span>` : ''}
+              ${a.exported_at ? `<span class="b blue" style="cursor:pointer" title="点击取消已导出标记" onclick="toggleExported('${esc(a.id)}',false)">已导 ×${a.export_count||1}</span>` : `<span class="b warn" style="cursor:pointer" title="点击手动标记已导出" onclick="toggleExported('${esc(a.id)}',true)">未导出</span>`}
               ${isPlus ? `<span class="b good">已充 Plus</span>` : ''}
               ${cleanSms ? `<span class="b ${a.sms_verified?'good':'purple'}">${esc(cleanSms)}</span>` : ''}
               ${a.has_codex ? `<span class="b blue" style="cursor:pointer" title="点击复制 Codex 凭证 JSON" onclick="copyRowCodex('${esc(a.id)}')">Codex凭证</span>` : ''}
