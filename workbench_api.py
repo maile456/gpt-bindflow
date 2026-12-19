@@ -95,27 +95,34 @@ def _format_delivery_line(acc: dict[str, Any]) -> str:
 
 
 
+def _is_ship_ready(a: dict[str, Any]) -> bool:
+    is_plus = str(a.get("plan_type") or "").lower() == "plus" or str(a.get("recharge_status") or "").lower() == "success"
+    is_sms = bool(int(a.get("sms_verified") or 0)) or ("已接码" in str(a.get("sms_status") or ""))
+    return bool(int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0) and is_plus and is_sms)
+
+
 def _classify_stage(a: dict[str, Any]) -> str:
-    """Mutually exclusive pipeline stage for each account (5020-style strict funnel):
-    1. stage_plus:       Already Plus (plan_type=='plus' or recharge_status=='success')
-    2. stage_failed:     status=='failed' or recharge_status=='failed'
-    3. stage_prep:       Not yet finished rebind/session (missing email_rebound or totp_rebound or session)
-    4. stage_eligible:   Rebound & session ready, has promo offer(s), waiting for Half-Price Plus
-    5. stage_ineligible: Rebound & session ready, checked and no promo offer (plain Free)
+    """Strict 4-stage mutually-exclusive funnel:
+    1. stage_ship_ready: Rebound email + Rebound 2FA + Plus + SMS verified (真·可出货成品)
+    2. stage_plus_sms:   Already Plus, waiting for SMS verification (or email/2FA rebind)
+    3. stage_failed:     status=='failed' or recharge_status=='failed'
+    4. stage_prep:       Not yet finished email+2FA+Session
+    5. stage_eligible:   Rebound & session ready, has promo offer, waiting for Half-Price Plus
+    6. stage_ineligible: Rebound & session ready, no promo offer (plain Free)
     """
+    if _is_ship_ready(a):
+        return "stage_ship_ready"
     is_plus = str(a.get("plan_type") or "").lower() == "plus" or str(a.get("recharge_status") or "").lower() == "success"
     if is_plus:
-        return "stage_plus"
+        return "stage_plus_sms"
     if a.get("status") == "failed" or str(a.get("recharge_status") or "").lower() == "failed":
         return "stage_failed"
     is_ready = bool(int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0) and int(a.get("session_ready") or 0))
     if not is_ready:
         return "stage_prep"
-    promos = a.get("promos") or []
-    if promos:
+    if a.get("promos"):
         return "stage_eligible"
     return "stage_ineligible"
-
 
 def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, chain_mgr: Any = None) -> APIRouter:
     router = APIRouter(prefix="/api/wb", tags=["workbench"])
@@ -140,14 +147,26 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
             if int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0) and int(a.get("session_ready") or 0)
             and not a.get("exported_at")
         )
-        st_counts = {"stage_prep": 0, "stage_eligible": 0, "stage_plus": 0, "stage_ineligible": 0, "stage_failed": 0}
+        unit_cost_cfg = float(cfg.get("cdk_unit_cost_cny") or 0.0)
+        st_counts = {"stage_prep": 0, "stage_eligible": 0, "stage_plus_sms": 0, "stage_ship_ready": 0, "stage_ineligible": 0, "stage_failed": 0}
+        total_plus_cny = 0.0
+        total_sms_cny = 0.0
+        plus_cnt = 0
         for a in accs:
             sk = _classify_stage(a)
             st_counts[sk] = st_counts.get(sk, 0) + 1
-        unexported_all = sum(1 for a in accs if not a.get("exported_at") and _classify_stage(a) in {"stage_eligible", "stage_plus", "stage_ineligible"})
-        plus_unexported = sum(1 for a in accs if _classify_stage(a) == "stage_plus" and not a.get("exported_at"))
-        sms_done = sum(1 for a in accs if "已接码" in str(a.get("sms_status") or ""))
-        sms_pending = sum(1 for a in accs if _classify_stage(a) == "stage_plus" and "已接码" not in str(a.get("sms_status") or ""))
+            is_p = str(a.get("plan_type") or "").lower() == "plus" or str(a.get("recharge_status") or "").lower() == "success"
+            if is_p:
+                plus_cnt += 1
+                pc = float(a.get("plus_cost_cny") or 0.0) or unit_cost_cfg
+                total_plus_cny += pc
+            total_sms_cny += float(a.get("sms_cost_cny") or 0.0)
+        ship_ready_unexported = sum(1 for a in accs if _classify_stage(a) == "stage_ship_ready" and not a.get("exported_at"))
+        unexported_all = ship_ready_unexported
+        plus_unexported = sum(1 for a in accs if _classify_stage(a) in {"stage_plus_sms", "stage_ship_ready"} and not a.get("exported_at"))
+        sms_done = sum(1 for a in accs if bool(int(a.get("sms_verified") or 0)) or "已接码" in str(a.get("sms_status") or ""))
+        sms_pending = st_counts["stage_plus_sms"]
+        st_counts["stage_plus"] = st_counts["stage_plus_sms"] + st_counts["stage_ship_ready"]
         return {
             "ok": True,
             "counts": {
@@ -158,6 +177,11 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 "unexported_finished": unexported_finished,
                 "unexported_all": unexported_all,
                 "plus_unexported": plus_unexported,
+                "ship_ready_unexported": ship_ready_unexported,
+                "total_plus_cny": round(total_plus_cny, 2),
+                "total_sms_cny": round(total_sms_cny, 2),
+                "total_cost_cny": round(total_plus_cny + total_sms_cny, 2),
+                "avg_cost_cny": round((total_plus_cny + total_sms_cny) / plus_cnt, 2) if plus_cnt > 0 else 0.0,
                 "sms_done": sms_done,
                 "sms_pending": sms_pending,
                 "failed": failed,
@@ -190,14 +214,24 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
             )
             sk = _classify_stage(a)
             a["pipeline_stage"] = sk
-            if flt in {"stage_prep", "stage_eligible", "stage_plus", "stage_ineligible", "stage_failed"}:
+            cfg_u = float(db.get_settings().get("cdk_unit_cost_cny") or 0.0)
+            is_p_row = str(a.get("plan_type") or "").lower() == "plus" or str(a.get("recharge_status") or "").lower() == "success"
+            eff_plus_cny = (float(a.get("plus_cost_cny") or 0.0) or cfg_u) if is_p_row else 0.0
+            eff_sms_cny = float(a.get("sms_cost_cny") or 0.0)
+            a["eff_plus_cost_cny"] = round(eff_plus_cny, 2)
+            a["eff_sms_cost_cny"] = round(eff_sms_cny, 2)
+            a["eff_total_cost_cny"] = round(eff_plus_cny + eff_sms_cny, 2)
+            if flt == "ship_ready_unexported":
+                if sk != "stage_ship_ready" or a.get("exported_at"):
+                    continue
+            elif flt in {"stage_prep", "stage_eligible", "stage_plus_sms", "stage_ship_ready", "stage_ineligible", "stage_failed"}:
                 if sk != flt:
                     continue
             elif flt == "sms_done":
                 if "已接码" not in str(a.get("sms_status") or ""):
                     continue
             elif flt == "sms_pending":
-                if sk != "stage_plus" or "已接码" in str(a.get("sms_status") or ""):
+                if sk != "stage_plus_sms":
                     continue
             elif flt == "unexported_ready":
                 if a.get("exported_at") or sk not in {"stage_eligible", "stage_plus", "stage_ineligible"}:

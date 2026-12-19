@@ -41,8 +41,8 @@
     .container{max-width:1380px;margin:18px auto 64px;padding:0 20px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
     .container>*{min-width:0;max-width:100%}
 
-    /* 3-stage pipeline header (exact 5020 feel) */
-    .stage-row{display:grid;grid-template-columns:1fr 22px 1fr 22px 1fr 150px;gap:10px;align-items:stretch}
+    /* 4-stage pipeline header (exact 5020 ship-ready funnel) */
+    .stage-row{display:grid;grid-template-columns:1fr 16px 1fr 16px 1fr 16px 1fr 140px;gap:8px;align-items:stretch}
     .stage-arrow{display:grid;place-items:center;color:#475569;font-size:16px;font-weight:700}
     .stage-card{
       background:linear-gradient(180deg,rgba(23,35,58,.75),rgba(15,23,42,.92));
@@ -195,17 +195,22 @@
       <div class="stage-row">
         <div class="stage-card" data-filter="stage_prep">
           <div class="stage-top"><span class="stage-title">① 待换绑加工</span><span class="stage-num" id="cntPrep">0</span></div>
-          <div class="stage-desc">待换邮箱 · 换 2FA · 拿 Session</div>
+          <div class="stage-desc">换邮箱 · 换 2FA · 拿 Session</div>
         </div>
         <div class="stage-arrow">→</div>
         <div class="stage-card warn" data-filter="stage_eligible">
-          <div class="stage-top"><span class="stage-title">② 待开 Plus（有优惠）</span><span class="stage-num" id="cntEligible">0</span></div>
-          <div class="stage-desc">已换绑且带优惠 · 可用 CDK <b id="cntCdkCard">0</b></div>
+          <div class="stage-top"><span class="stage-title">② 待开 Plus</span><span class="stage-num" id="cntEligible">0</span></div>
+          <div class="stage-desc">有半价优惠 · 可用 CDK <b id="cntCdkCard">0</b></div>
         </div>
         <div class="stage-arrow">→</div>
-        <div class="stage-card good" data-filter="stage_plus">
-          <div class="stage-top"><span class="stage-title">③ Plus 成品库</span><span class="stage-num" id="cntPlusStage">0</span></div>
-          <div class="stage-desc">已开 Plus · 未导出 <b id="cntPlusUnexp">0</b> · 已接码 <b id="cntSmsDoneCard">0</b></div>
+        <div class="stage-card" data-filter="stage_plus_sms" style="border-color:rgba(168,85,247,.35)">
+          <div class="stage-top"><span class="stage-title">③ Plus 待接码</span><span class="stage-num" id="cntPlusSms" style="color:#c084fc">0</span></div>
+          <div class="stage-desc">已开 Plus · 待送 5015 接码</div>
+        </div>
+        <div class="stage-arrow">→</div>
+        <div class="stage-card good" data-filter="stage_ship_ready">
+          <div class="stage-top"><span class="stage-title">④ 🏆 可出货成品</span><span class="stage-num" id="cntShipReady">0</span></div>
+          <div class="stage-desc">换绑+2FA+Plus+已接码 · 未导出 <b id="cntShipUnexp">0</b></div>
         </div>
         <div class="stage-side">
           <div class="mini-stat muted" data-filter="stage_ineligible"><span>无优惠 Free</span><b id="cntIneligible">0</b></div>
@@ -215,12 +220,15 @@
       </div>
 
       <div class="card">
-        <div class="pills" id="filterPills">
-          <button type="button" class="pill-btn active" data-filter="all">全部 (<span id="pillAll">0</span>)</button>
-          <button type="button" class="pill-btn" data-filter="unexported_ready">未导出 (<span id="pillUnexp">0</span>)</button>
-          <button type="button" class="pill-btn" data-filter="email_done">已换绑邮箱 (<span id="pillEmail">0</span>)</button>
-          <button type="button" class="pill-btn" data-filter="sms_pending">待接码 (<span id="pillSmsPend">0</span>)</button>
-          <button type="button" class="pill-btn" data-filter="sms_done">已接码 (<span id="pillSmsDone">0</span>)</button>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+          <div class="pills" id="filterPills" style="margin:0">
+            <button type="button" class="pill-btn active" data-filter="all">全部 (<span id="pillAll">0</span>)</button>
+            <button type="button" class="pill-btn" data-filter="ship_ready_unexported">🏆 未导出成品 (<span id="pillUnexp">0</span>)</button>
+            <button type="button" class="pill-btn" data-filter="email_done">已换绑邮箱 (<span id="pillEmail">0</span>)</button>
+            <button type="button" class="pill-btn" data-filter="sms_pending">待接码 (<span id="pillSmsPend">0</span>)</button>
+            <button type="button" class="pill-btn" data-filter="sms_done">已接码 (<span id="pillSmsDone">0</span>)</button>
+          </div>
+          <span class="chip" id="costSummaryChip" title="开通成本 + 接码成本合计">💰 成本：开通 ¥0 · 接码 ¥0 · 均摊 ¥0/号</span>
         </div>
 
         <div class="toolbar">
@@ -264,7 +272,7 @@
               <tr>
                 <th style="width:36px"><input type="checkbox" id="chkAll"></th>
                 <th>当前邮箱 / 资产标签</th>
-                <th>目标新邮箱</th>
+                <th>Plus 到期 / 成本</th>
                 <th>状态 / 流水线进度</th>
                 <th>操作</th>
               </tr>
@@ -411,6 +419,7 @@
               <strong style="font-size:13.5px;color:#4ade80">💎 原生半价开 Plus 充值接口 (PH5)</strong>
             </div>
             <label class="cfg-field">充值接口地址（默认 https://maile123.bond）<input type="text" id="cfgPh5Base" placeholder="https://maile123.bond"></label>
+            <label class="cfg-field">单张半价 CDK 成本（¥人民币，用于自动核算单号成本）<input type="number" id="cfgCdkCost" min="0" step="0.5" placeholder="例如 70"></label>
             <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#4ade80"><input type="checkbox" id="cfgAuto5015AfterPlus"> 充完 Plus 后自动推送到 5015 接码队列</label>
           </div>
           <div class="cfg-box">
@@ -670,18 +679,24 @@
       const rch = d.recharge || {running:false, done:0, total:0, ok:0, fail:0};
       $('cntPrep').textContent = c.stage_prep ?? 0;
       $('cntEligible').textContent = c.stage_eligible ?? 0;
-      $('cntPlusStage').textContent = c.stage_plus ?? 0;
+      $('cntPlusSms').textContent = c.stage_plus_sms ?? 0;
+      $('cntShipReady').textContent = c.stage_ship_ready ?? 0;
       $('cntIneligible').textContent = c.stage_ineligible ?? 0;
       $('cntFailed').textContent = c.stage_failed ?? c.failed ?? 0;
       $('cntTotal').textContent = c.total ?? 0;
       $('cntCdkCard').textContent = cdks.available || 0;
-      $('cntPlusUnexp').textContent = c.plus_unexported ?? 0;
-      $('cntSmsDoneCard').textContent = c.sms_done ?? 0;
+      $('cntShipUnexp').textContent = c.ship_ready_unexported ?? 0;
       if($('pillAll')) $('pillAll').textContent = c.total ?? 0;
-      if($('pillUnexp')) $('pillUnexp').textContent = c.unexported_all ?? 0;
+      if($('pillUnexp')) $('pillUnexp').textContent = c.ship_ready_unexported ?? 0;
       if($('pillEmail')) $('pillEmail').textContent = c.email_done ?? 0;
       if($('pillSmsPend')) $('pillSmsPend').textContent = c.sms_pending ?? 0;
       if($('pillSmsDone')) $('pillSmsDone').textContent = c.sms_done ?? 0;
+      if($('costSummaryChip')){
+        const tp = Number(c.total_plus_cny || 0).toFixed(2);
+        const ts = Number(c.total_sms_cny || 0).toFixed(2);
+        const avg = Number(c.avg_cost_cny || 0).toFixed(2);
+        $('costSummaryChip').textContent = `💰 开通 ¥${tp} · 接码 ¥${ts} · 均摊 ¥${avg}/号`;
+      }
       if($('cntCdkAvail')) $('cntCdkAvail').textContent = cdks.available || 0;
       if($('cdkAvailBadge')) $('cdkAvailBadge').textContent = `可用 ${cdks.available||0} / 总 ${cdks.total||0}`;
       if($('btnStopRecharge')) $('btnStopRecharge').hidden = !rch.running;
@@ -723,6 +738,20 @@
         const chk = selectedIds.has(a.id) ? 'checked' : '';
         const stCls = a.status === 'success' ? 'good' : (a.status === 'failed' ? 'bad' : (a.status === 'running' ? 'warn' : ''));
         const origNote = (a.source_email && a.source_email !== a.current_email) ? `<div class="email-sub">原邮箱: ${esc(a.source_email)}</div>` : '';
+        const isPlus = String(a.plan_type || '').toLowerCase() === 'plus' || a.recharge_status === 'success';
+        const pCost = Number(a.eff_plus_cost_cny || 0);
+        const sCost = Number(a.eff_sms_cost_cny || 0);
+        const sUsd = Number(a.sms_cost_usd || 0);
+        const tCost = Number(a.eff_total_cost_cny || 0);
+        const costParts = [];
+        if(pCost > 0) costParts.push(`开通 ¥${pCost.toFixed(2)}`);
+        if(sCost > 0 || sUsd > 0) costParts.push(`接码 ${sUsd > 0 ? `$${sUsd.toFixed(2)}/` : ''}¥${sCost.toFixed(2)}`);
+        const costHtml = costParts.length
+          ? `<div class="email-sub" style="color:#fcd34d">${esc(costParts.join(' · '))}${costParts.length > 1 ? ` · <b>合计 ¥${tCost.toFixed(2)}</b>` : ''}</div>`
+          : (isPlus ? `<div class="email-sub">在设置中填写 CDK 单价显示成本</div>` : '');
+        const plusDateHtml = isPlus
+          ? `<div style="font-weight:700;color:#c084fc">💎 Plus${a.plus_active_until ? ` · 至 ${esc(a.plus_active_until)}` : ' 已开通'}</div>`
+          : `<div style="font-size:12px;color:${a.has_target?'#cbd5e1':'#64748b'}">${a.target_email ? `目标: ${esc(a.target_email)}` : '未配对新邮箱'}</div>`;
         return `<tr>
           <td><input type="checkbox" class="row-chk" data-id="${esc(a.id)}" ${chk}></td>
           <td>
@@ -732,16 +761,15 @@
               <span class="b ${a.email_rebound?'good':''}">${a.email_rebound?'已换绑邮箱':'未换绑'}</span>
               <span class="b ${a.totp_rebound?'good':''}">${a.totp_rebound?'已换2FA':'原2FA'}</span>
               <span class="b ${a.has_session?'blue':''}">${a.has_session?'Session就绪':'无Session'}</span>
-              ${a.plan_type?`<span class="b purple">${esc(a.plan_type.toUpperCase())}</span>`:''}
-              ${(a.promos && a.promos.length) ? a.promos.map(p => `<span class="b warn" title="活动ID: ${esc(p.campaign_id||'-')}">🎁 ${esc(p.label)}</span>`).join('') : (a.promo_checked_at ? `<span class="b">无优惠</span>` : '')}
+              ${isPlus ? `<span class="b purple">💎 PLUS</span>` : (a.plan_type?`<span class="b">${esc(a.plan_type.toUpperCase())}</span>`:'')}
+              ${!isPlus && (a.promos && a.promos.length) ? a.promos.map(p => `<span class="b warn" title="活动ID: ${esc(p.campaign_id||'-')}">🎁 ${esc(p.label)}</span>`).join('') : (!isPlus && a.promo_checked_at ? `<span class="b">无优惠</span>` : '')}
               ${a.exported_at?`<span class="b warn">已导出×${a.export_count||1}</span>`:''}
-              ${a.recharge_status==='success'?`<span class="b good">💎Plus已充</span>`:(a.recharge_status==='running'?`<span class="b warn">💎充值中</span>`:'')}
-              ${a.pushed_5015_at?`<span class="b good">已推5015</span>`:''}
-              ${a.sms_status?`<span class="b purple">📱 ${esc(a.sms_status)}</span>`:''}
+              ${a.recharge_status==='running'?`<span class="b warn">💎充值中</span>`:''}
+              ${a.sms_status?`<span class="b ${a.sms_verified?'good':'purple'}">📱 ${esc(a.sms_status)}</span>`:(a.pushed_5015_at?`<span class="b blue">已推5015</span>`:'')}
             </div>
             ${a.note?`<div class="note-tag">📝 ${esc(a.note)}</div>`:''}
           </td>
-          <td style="font-size:12px;color:${a.has_target?'#cbd5e1':'#64748b'}">${a.target_email ? esc(a.target_email) : '未配对'}</td>
+          <td>${plusDateHtml}${costHtml}</td>
           <td>
             <span class="b ${stCls}">${esc(a.stage || a.status)}</span>
             ${a.message ? `<div class="email-sub" style="max-width:300px;word-break:break-word">${esc(a.message)}</div>` : ''}
@@ -989,6 +1017,7 @@
       $('cfgLogoutAll').checked = !!s.logout_all;
 
       $('cfgPh5Base').value = s.ph5_api_base || 'https://maile123.bond';
+      if($('cfgCdkCost')) $('cfgCdkCost').value = s.cdk_unit_cost_cny || '';
       $('cfgAuto5015AfterPlus').checked = !!s.auto_push_5015_after_plus;
 
       $('cfg5015Url').value = s.link_5015_url || 'http://127.0.0.1:5015';
@@ -1038,6 +1067,7 @@
       try{
         const body = {
           ph5_api_base: $('cfgPh5Base').value.trim() || 'https://maile123.bond',
+          cdk_unit_cost_cny: Number($('cfgCdkCost')?.value || 0),
           auto_push_5015_after_plus: $('cfgAuto5015AfterPlus').checked,
           link_5015_url: $('cfg5015Url').value.trim(),
           auto_push_5015: $('cfgAuto5015').checked,

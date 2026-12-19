@@ -135,6 +135,11 @@ class WorkbenchDB:
                     ("accounts", "recharge_task_id TEXT DEFAULT ''"),
                     ("accounts", "recharge_message TEXT DEFAULT ''"),
                     ("accounts", "recharged_at TEXT DEFAULT ''"),
+                    ("accounts", "plus_active_until TEXT DEFAULT ''"),
+                    ("accounts", "plus_cost_cny REAL DEFAULT 0"),
+                    ("accounts", "sms_cost_usd REAL DEFAULT 0"),
+                    ("accounts", "sms_cost_cny REAL DEFAULT 0"),
+                    ("accounts", "sms_verified INTEGER DEFAULT 0"),
                 ):
                     try:
                         conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_def}")
@@ -172,6 +177,7 @@ class WorkbenchDB:
             "link_5015_url": str(cfg.get("link_5015_url") or "http://127.0.0.1:5015"),
             "ph5_api_base": str(cfg.get("ph5_api_base") or "https://maile123.bond"),
             "auto_push_5015_after_plus": bool(cfg.get("auto_push_5015_after_plus", False)),
+            "cdk_unit_cost_cny": float(cfg.get("cdk_unit_cost_cny") or 0.0),
             "link_5015_password": str(cfg.get("link_5015_password") or ""),
             "auto_push_5015": bool(cfg.get("auto_push_5015", False)),
         }
@@ -200,6 +206,11 @@ class WorkbenchDB:
                     cfg[k] = max(lo, min(hi, int(updates[k])))
                 except (TypeError, ValueError):
                     pass
+        if "cdk_unit_cost_cny" in payload:
+            try:
+                cur["cdk_unit_cost_cny"] = max(0.0, round(float(payload["cdk_unit_cost_cny"] or 0.0), 2))
+            except Exception:
+                pass
         for bk in ("clear_chats", "logout_all", "auto_push_5020", "auto_recharge_5020", "auto_push_5015", "auto_push_5015_after_plus"):
             if bk in updates:
                 cfg[bk] = bool(updates[bk])

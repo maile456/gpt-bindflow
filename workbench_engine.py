@@ -918,15 +918,20 @@ class PipelineWorkbenchEngine:
                 return {"ok": False, "error": "Cookie 已过期，请点「🔑拿Session」重新登录"}
             new_st = str(getattr(res, "session_token", "") or sp.get("sessionToken") or st)
             plan = str((sp.get("account") or {}).get("planType") or "")
-            self.db.update_account(
-                account_id,
-                session_ready=1,
-                session_json=json.dumps(sp, ensure_ascii=False),
-                access_token=str(sp.get("accessToken") or ""),
-                session_token=new_st,
-                plan_type=plan,
-                session_expires=str(sp.get("expires") or ""),
-            )
+            if str(acc.get("recharge_status") or "").lower() == "success" and plan.lower() != "plus":
+                plan = "plus"
+            upd_r: dict[str, Any] = {
+                "session_ready": 1,
+                "session_json": json.dumps(sp, ensure_ascii=False),
+                "access_token": str(sp.get("accessToken") or ""),
+                "session_token": new_st,
+                "plan_type": plan,
+                "session_expires": str(sp.get("expires") or ""),
+            }
+            if plan.lower() == "plus":
+                upd_r["promos_json"] = "[]"
+                upd_r["promo_summary"] = ""
+            self.db.update_account(account_id, **upd_r)
             self.db.append_log(account_id, f"[1s刷新] Cookie 刷新 Session 成功 (plan={plan or '-'})")
             return {"ok": True, "plan_type": plan, "expires": str(sp.get("expires") or "")}
         except Exception as e:
@@ -1106,36 +1111,61 @@ class PipelineWorkbenchEngine:
     def sync_5015_status(self) -> dict[str, Any]:
         from src.codex_linker import CodexReceiverHttpClient
         accs = self.db.list_accounts(include_secrets=False)
-        pushed = [a for a in accs if a.get("pushed_5015_at")]
-        if not pushed:
-            return {"ok": True, "synced": 0, "detail": "暂无已推送到 5015 的账号"}
+        targets = [a for a in accs if a.get("pushed_5015_at") or str(a.get("plan_type") or "").lower() == "plus"]
+        if not targets:
+            return {"ok": True, "synced": 0, "detail": "暂无需要同步接码状态的账号"}
         base_url, pwd = self._resolve_link_creds("5015")
         cli = CodexReceiverHttpClient(base_url, pwd, timeout=12.0)
-        emails = [a["current_email"] for a in pushed]
+        emails = [a["current_email"] for a in targets]
         st_map = cli.status_batch(emails)
+        cost_map: dict[str, dict[str, Any]] = {}
+        try:
+            acc_res = cli._request_json("GET", "/api/accounts")
+            for item in (acc_res.get("accounts") or acc_res.get("items") or []):
+                if isinstance(item, dict) and item.get("email"):
+                    cost_map[str(item["email"]).strip().lower()] = item
+        except Exception:
+            pass
+
         updated = 0
-        for a in pushed:
+        verified_cnt = 0
+        for a in targets:
             em = a["current_email"]
-            info = st_map.get(em) or st_map.get(em.lower())
-            if not isinstance(info, dict):
+            el = em.strip().lower()
+            info = st_map.get(el) or st_map.get(em)
+            cinfo = cost_map.get(el) or {}
+            if not isinstance(info, dict) and not cinfo:
                 continue
-            raw_st = str(info.get("status") or info.get("sms_status") or "").strip().lower()
-            phone = str(info.get("phone_number") or info.get("phone") or "").strip()
+            info = info if isinstance(info, dict) else {}
+            raw_st = str(info.get("state") or info.get("status") or info.get("sms_status") or "").strip().lower()
+            phone = str(info.get("phone_number") or info.get("phone") or cinfo.get("sms_phone") or "").strip()
+            is_done = raw_st in {"ready", "completed", "success", "done"} or bool(info.get("credential_ready")) or bool(cinfo.get("sms_verified"))
             label_map = {
+                "ready": "✅ 已接码",
                 "success": "✅ 已接码",
                 "completed": "✅ 已接码",
                 "done": "✅ 已接码",
                 "running": "⏳ 接码中",
                 "queued": "🕒 队列中",
                 "pending": "🕒 待接码",
+                "idle": "🕒 待接码",
                 "failed": "❌ 接码失败",
             }
-            lbl = label_map.get(raw_st, raw_st or "已同步")
-            if phone and "已接码" in lbl:
-                lbl = f"{lbl} ({phone})"
-            self.db.update_account(a["id"], sms_status=lbl)
+            lbl = "✅ 已接码" if is_done else label_map.get(raw_st, raw_st or "已同步")
+            if phone and is_done:
+                lbl = f"✅ 已接码 ({phone})"
+            usd = float(cinfo.get("sms_cost_usd") or info.get("sms_cost_usd") or 0.0)
+            cny = float(cinfo.get("sms_cost_cny") or info.get("sms_cost_cny") or (round(usd * 7.25, 2) if usd > 0 else 0.0))
+            upd_fields: dict[str, Any] = {"sms_status": lbl, "sms_verified": 1 if is_done else 0}
+            if usd > 0:
+                upd_fields["sms_cost_usd"] = round(usd, 4)
+            if cny > 0:
+                upd_fields["sms_cost_cny"] = round(cny, 2)
+            self.db.update_account(a["id"], **upd_fields)
             updated += 1
-        return {"ok": True, "synced": updated, "detail": f"已同步 {updated} 个账号的 5015 接码状态"}
+            if is_done:
+                verified_cnt += 1
+        return {"ok": True, "synced": updated, "verified": verified_cnt, "detail": f"已同步 {updated} 个账号（其中 {verified_cnt} 个已接码）"}
 
     def probe_account_promos(self, account_id: str) -> dict[str, Any]:
         acc = self.db.get_account(account_id)
@@ -1193,13 +1223,18 @@ class PipelineWorkbenchEngine:
             return {"ok": False, "id": account_id, "email": acc.get("current_email"), "error": "返回内容非 JSON（可能被 CF 拦截）"}
 
         parsed = parse_all_promo_campaigns(data)
+        is_plus_now = str(parsed.get("plan_type") or "").lower() == "plus" or str(acc.get("recharge_status") or "").lower() == "success"
         upd: dict[str, Any] = {
-            "promos_json": json.dumps(parsed["promos"], ensure_ascii=False),
-            "promo_summary": parsed["summary"],
+            "promos_json": "[]" if is_plus_now else json.dumps(parsed["promos"], ensure_ascii=False),
+            "promo_summary": "" if is_plus_now else parsed["summary"],
             "promo_checked_at": _now_iso(),
         }
-        if parsed.get("plan_type"):
+        if is_plus_now:
+            upd["plan_type"] = "plus"
+        elif parsed.get("plan_type"):
             upd["plan_type"] = parsed["plan_type"]
+        if parsed.get("expires_at"):
+            upd["plus_active_until"] = str(parsed["expires_at"])[:10]
         self.db.update_account(account_id, **upd)
         self.db.append_log(account_id, f"[优惠探测] 套餐={parsed['plan_type']} 结果={parsed['summary']}")
         return {"ok": True, "id": account_id, "email": acc.get("current_email"), **parsed}
@@ -1414,9 +1449,17 @@ class PipelineWorkbenchEngine:
                     if tst == "success":
                         order_id = str(tinfo.get("order_id") or "")
                         self.db.update_cdk(cdk, status="used", order_id=order_id, used_at=_now_iso(), status_text="充值成功")
+                        from datetime import timedelta as _td
+                        cfg_now = self.db.get_settings()
+                        unit_cost = float(cfg_now.get("cdk_unit_cost_cny") or 0.0)
+                        est_until = (datetime.now(timezone.utc) + _td(days=30)).strftime("%Y-%m-%d")
                         self.db.update_account(
                             account_id,
                             plan_type="plus",
+                            promos_json="[]",
+                            promo_summary="",
+                            plus_cost_cny=unit_cost,
+                            plus_active_until=est_until,
                             recharge_status="success",
                             recharge_message="✅ 半价 Plus 开通成功",
                             recharged_at=_now_iso(),
