@@ -507,6 +507,13 @@ class PipelineWorkbenchEngine:
         self._ok = 0
         self._fail = 0
         self._proxy_idx = 0
+        self._recharge_lock = threading.RLock()
+        self._recharge_stop = threading.Event()
+        self._recharge_running = False
+        self._recharge_total = 0
+        self._recharge_done = 0
+        self._recharge_ok = 0
+        self._recharge_fail = 0
         self._worker_thread: threading.Thread | None = None
 
     def status(self) -> dict[str, Any]:
@@ -1213,3 +1220,236 @@ class PipelineWorkbenchEngine:
         hit = sum(1 for r in results if r.get("ok") and r.get("promos"))
         failed = len(results) - checked
         return {"ok": True, "checked": checked, "hit": hit, "failed": failed, "items": results}
+
+
+    def _ph5_client(self):
+        from src.ph5_client import Ph5Client, DEFAULT_PH5_BASE_URL
+        cfg = self.db.get_settings()
+        base = str(cfg.get("ph5_api_base") or DEFAULT_PH5_BASE_URL).strip() or DEFAULT_PH5_BASE_URL
+        proxies = list(cfg.get("proxy_pool") or [])
+        return Ph5Client(base_url=base, timeout=30, proxy_getter=lambda: self._next_proxy(proxies))
+
+    def inspect_cdks(self, codes: list[str] | None = None) -> dict[str, Any]:
+        if codes:
+            targets = [str(c).strip() for c in codes if str(c).strip()]
+        else:
+            targets = [c["code"] for c in self.db.list_cdks(status="available")]
+        if not targets:
+            return {"ok": True, "checked": 0, "usable": 0, "invalid": 0}
+        cli = self._ph5_client()
+        now = _now_iso()
+
+        def _one(code: str) -> dict[str, Any]:
+            try:
+                res = cli.inspect_cdk(code)
+                usable = bool(res.get("usable"))
+                st = "available" if usable else ("used" if str(res.get("status") or "").lower() in {"used", "redeemed"} else "invalid")
+                self.db.update_cdk(
+                    code,
+                    status=st,
+                    plan_label=str(res.get("plan_label") or ""),
+                    status_text=str(res.get("status_text") or st),
+                    checked_at=now,
+                )
+                return {"code": code, "ok": True, "usable": usable, "status": st}
+            except Exception as e:
+                self.db.update_cdk(code, status_text=f"检测异常: {str(e)[:80]}", checked_at=now)
+                return {"code": code, "ok": False, "usable": False, "error": str(e)}
+
+        with ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+            items = list(pool.map(_one, targets))
+        usable_cnt = sum(1 for x in items if x.get("usable"))
+        inv_cnt = sum(1 for x in items if x.get("ok") and not x.get("usable"))
+        return {"ok": True, "checked": len(items), "usable": usable_cnt, "invalid": inv_cnt, "counts": self.db.cdk_counts()}
+
+    def recharge_status(self) -> dict[str, Any]:
+        with self._recharge_lock:
+            return {
+                "running": self._recharge_running,
+                "total": self._recharge_total,
+                "done": self._recharge_done,
+                "ok": self._recharge_ok,
+                "fail": self._recharge_fail,
+            }
+
+    def stop_recharge_plus(self) -> dict[str, Any]:
+        self._recharge_stop.set()
+        return self.recharge_status()
+
+    def start_recharge_plus(self, account_ids: list[str] | None = None) -> dict[str, Any]:
+        with self._recharge_lock:
+            if self._recharge_running:
+                raise RuntimeError("半价开 Plus 任务已在运行中")
+            if account_ids:
+                targets = list(account_ids)
+            else:
+                all_accs = self.db.list_accounts(include_secrets=False)
+                targets = [
+                    a["id"] for a in all_accs
+                    if str(a.get("plan_type") or "").lower() != "plus"
+                    and str(a.get("recharge_status") or "").lower() != "success"
+                    and a.get("has_session")
+                ]
+            if not targets:
+                raise RuntimeError("没有符合条件的待充半价账号（请先确保账号已拿 Session）")
+            if self.db.cdk_counts()["available"] <= 0:
+                raise RuntimeError("半价 CDK 库存为 0，请先在「💎 半价开 Plus」页面导入 CDK 卡密")
+            self._recharge_stop.clear()
+            self._recharge_running = True
+            self._recharge_total = len(targets)
+            self._recharge_done = 0
+            self._recharge_ok = 0
+            self._recharge_fail = 0
+
+        def _bg():
+            try:
+                cfg = self.db.get_settings()
+                conc = max(1, min(3, int(cfg.get("concurrency") or 2)))
+                with ThreadPoolExecutor(max_workers=conc) as pool:
+                    list(pool.map(self._recharge_one_plus, targets))
+            finally:
+                with self._recharge_lock:
+                    self._recharge_running = False
+
+        threading.Thread(target=_bg, name="wb-recharge-plus", daemon=True).start()
+        return self.recharge_status()
+
+    def _recharge_one_plus(self, account_id: str) -> None:
+        if self._recharge_stop.is_set():
+            return
+        acc = self.db.get_account(account_id)
+        if not acc:
+            return
+        em = acc["current_email"]
+        if str(acc.get("plan_type") or "").lower() == "plus" or str(acc.get("recharge_status") or "").lower() == "success":
+            self.db.update_account(account_id, recharge_status="success", recharge_message="已是 Plus 会员")
+            with self._recharge_lock:
+                self._recharge_done += 1
+                self._recharge_ok += 1
+            return
+
+        self.db.update_account(account_id, recharge_status="running", recharge_message="准备校验 Session 与半价资格…")
+        self.db.append_log(account_id, f"[半价开Plus] 开始为 {em} 发起原生半价充值")
+
+        try:
+            pr = self.probe_account_promos(account_id)
+            if not pr.get("ok"):
+                cfg = self.db.get_settings()
+                proxy = self._next_proxy(list(cfg.get("proxy_pool") or []))
+                sd = _login_for_change_email(
+                    email=em,
+                    password=acc["password"],
+                    totp_secret=acc["totp_secret"],
+                    proxy=proxy,
+                    timeout=int(cfg.get("request_timeout") or 45),
+                    cfg=cfg,
+                    log=lambda m: self.db.append_log(account_id, m),
+                )
+                sp_obj = sd.get("_raw_session") if isinstance(sd.get("_raw_session"), dict) else {}
+                if sp_obj:
+                    self.db.update_account(
+                        account_id,
+                        session_ready=1,
+                        session_json=json.dumps(sp_obj, ensure_ascii=False),
+                        access_token=str(sd.get("access_token") or ""),
+                        session_token=str(sd.get("session_token") or ""),
+                        plan_type=str((sp_obj.get("account") or {}).get("planType") or ""),
+                        session_expires=str(sp_obj.get("expires") or ""),
+                    )
+                pr = self.probe_account_promos(account_id)
+            if not pr.get("ok"):
+                raise RuntimeError(f"无法校验资格: {pr.get('error')}")
+            if str(pr.get("plan_type") or "").lower() == "plus":
+                self.db.update_account(account_id, plan_type="plus", recharge_status="success", recharge_message="已是 Plus 会员", recharged_at=_now_iso())
+                with self._recharge_lock:
+                    self._recharge_done += 1
+                    self._recharge_ok += 1
+                return
+            has_plus_promo = any(str(p.get("plan") or "").lower() == "plus" for p in (pr.get("promos") or []))
+            if not has_plus_promo:
+                raise RuntimeError(f"该账号不符合 Plus 半价资格（当前：{pr.get('summary') or '无优惠'}）")
+
+            acc = self.db.get_account(account_id) or acc
+            session_obj = json.loads(acc["session_json"]) if acc.get("session_json") else {}
+            if not session_obj or not session_obj.get("accessToken"):
+                raise RuntimeError("缺少完整 Session JSON")
+
+            cli = self._ph5_client()
+            last_err = ""
+            for attempt in range(3):
+                if self._recharge_stop.is_set():
+                    raise RuntimeError("用户手动停止")
+                cdk = self.db.claim_cdk(account_id, em)
+                if not cdk:
+                    raise RuntimeError("半价 CDK 库存不足")
+                self.db.update_account(account_id, recharge_cdk=cdk, recharge_message="已锁定 CDK，正在提交充值…")
+                self.db.append_log(account_id, f"[半价开Plus] 已锁定 CDK={cdk[:8]}… 提交充值")
+                try:
+                    sub = cli.submit_recharge(cdk, session_obj)
+                except Exception as exc:
+                    err_s = str(exc)
+                    low = err_s.lower()
+                    if any(k in low for k in ("used", "invalid", "not found", "已使用", "无效", "不存在")):
+                        self.db.update_cdk(cdk, status="invalid", status_text=err_s[:80])
+                        last_err = err_s
+                        continue
+                    self.db.release_cdk(cdk)
+                    raise
+
+                tid = str(sub.get("task_id") or sub.get("id") or "").strip()
+                if not tid:
+                    self.db.release_cdk(cdk)
+                    raise RuntimeError(f"提交未返回 task_id: {sub}")
+                self.db.update_account(account_id, recharge_task_id=tid, recharge_message=f"充值任务运行中 ({tid[:8]})…")
+
+                deadline = time.monotonic() + 300.0
+                while time.monotonic() < deadline:
+                    if self._recharge_stop.is_set():
+                        raise RuntimeError("用户手动停止（任务已在远端提交）")
+                    time.sleep(2.5)
+                    tinfo = cli.get_task(tid)
+                    tst = str(tinfo.get("status") or "running").lower()
+                    if tst == "success":
+                        order_id = str(tinfo.get("order_id") or "")
+                        self.db.update_cdk(cdk, status="used", order_id=order_id, used_at=_now_iso(), status_text="充值成功")
+                        self.db.update_account(
+                            account_id,
+                            plan_type="plus",
+                            recharge_status="success",
+                            recharge_message="✅ 半价 Plus 开通成功",
+                            recharged_at=_now_iso(),
+                        )
+                        self.db.append_log(account_id, f"[半价开Plus] ✅ 开通成功！order={order_id or '-'}")
+                        try:
+                            self.refresh_session_1s(account_id)
+                        except Exception:
+                            pass
+                        cfg = self.db.get_settings()
+                        if cfg.get("auto_push_5015_after_plus"):
+                            try:
+                                self.push_accounts([account_id], "5015", auto_submit=True)
+                                self.db.append_log(account_id, "[半价开Plus] 已自动推送到 5015 接码队列")
+                            except Exception as pe:
+                                self.db.append_log(account_id, f"[半价开Plus] 自动推 5015 失败: {pe}")
+                        with self._recharge_lock:
+                            self._recharge_done += 1
+                            self._recharge_ok += 1
+                        return
+                    elif tst == "failed":
+                        err_msg = str(tinfo.get("error") or tinfo.get("message") or "远端充值任务失败")
+                        low = err_msg.lower()
+                        if any(k in low for k in ("used", "invalid", "已使用", "无效")):
+                            self.db.update_cdk(cdk, status="invalid", status_text=err_msg[:80])
+                            last_err = err_msg
+                            break
+                        self.db.release_cdk(cdk)
+                        raise RuntimeError(err_msg)
+                else:
+                    raise RuntimeError("等待充值结果超时 (300s)")
+            raise RuntimeError(last_err or "连续 3 张 CDK 均不可用")
+        except Exception as exc:
+            self.db.update_account(account_id, recharge_status="failed", recharge_message=str(exc)[:220])
+            self.db.append_log(account_id, f"[半价开Plus] ❌ 失败: {exc}")
+            with self._recharge_lock:
+                self._recharge_done += 1
+                self._recharge_fail += 1

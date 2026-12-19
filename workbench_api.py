@@ -130,11 +130,14 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 "totp_done": totp_done,
                 "session_done": sess_done,
                 "promo_hit": sum(1 for a in accs if a.get("promos")),
+                "plus_done": sum(1 for a in accs if str(a.get("plan_type") or "").lower() == "plus"),
                 "partial": max(0, total - pending - finished - failed),
             },
             "pipeline": engine.status(),
             "proxy_count": len(cfg.get("proxy_pool") or []),
             "pools": db.pool_stats(),
+            "cdks": db.cdk_counts(),
+            "recharge": engine.recharge_status(),
         }
 
     @router.get("/accounts")
@@ -158,6 +161,8 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
             elif flt == "totp_done" and not int(a.get("totp_rebound") or 0):
                 continue
             elif flt == "session_done" and not int(a.get("session_ready") or 0):
+                continue
+            elif flt == "plus_done" and str(a.get("plan_type") or "").lower() != "plus":
                 continue
             elif flt == "has_promo" and not a.get("promos"):
                 continue
@@ -800,6 +805,53 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
         ids = (payload or {}).get("account_ids")
         id_list = [str(x) for x in ids] if isinstance(ids, list) and ids else None
         return engine.probe_promos_batch(id_list)
+
+    @router.get("/cdks")
+    def list_cdks(status: str = "all", q: str = ""):
+        return {"ok": True, "counts": db.cdk_counts(), "items": db.list_cdks(status=status, q=q)}
+
+    @router.post("/cdks/import")
+    def import_cdks(payload: dict[str, Any] = Body(...)):
+        raw = str(payload.get("text") or "")
+        codes = []
+        for ln in raw.splitlines():
+            s = ln.strip()
+            if not s or s.startswith("#"):
+                continue
+            # Support bare CDK or "xxx----CDK" or space-separated tokens
+            tok = s.split("----")[0].strip() if "----" in s else s.split()[0].strip()
+            if len(tok) >= 6:
+                codes.append(tok)
+        if not codes:
+            raise HTTPException(status_code=400, detail="未识别到有效 CDK 卡密")
+        res = db.import_cdks(codes)
+        return {"ok": True, **res, "counts": db.cdk_counts()}
+
+    @router.post("/cdks/inspect")
+    def inspect_cdks(payload: dict[str, Any] = Body(default={})):
+        codes = (payload or {}).get("codes")
+        code_list = [str(x) for x in codes] if isinstance(codes, list) and codes else None
+        return engine.inspect_cdks(code_list)
+
+    @router.post("/cdks/delete")
+    def delete_cdks(payload: dict[str, Any] = Body(...)):
+        codes = [str(x) for x in (payload.get("codes") or [])]
+        cnt = db.delete_cdks(codes)
+        return {"ok": True, "count": cnt, "counts": db.cdk_counts()}
+
+    @router.post("/recharge/start")
+    def start_recharge_plus(payload: dict[str, Any] = Body(default={})):
+        ids = (payload or {}).get("account_ids")
+        id_list = [str(x) for x in ids] if isinstance(ids, list) and ids else None
+        try:
+            st = engine.start_recharge_plus(id_list)
+            return {"ok": True, "recharge": st}
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.post("/recharge/stop")
+    def stop_recharge_plus():
+        return {"ok": True, "recharge": engine.stop_recharge_plus()}
 
     return router
 

@@ -104,6 +104,23 @@ class WorkbenchDB:
                         "INSERT INTO kv_settings(k, v) VALUES('settings', ?)",
                         (json.dumps(default_cfg, ensure_ascii=False),),
                     )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS cdks (
+                        code TEXT PRIMARY KEY,
+                        status TEXT NOT NULL DEFAULT 'available',
+                        plan_label TEXT DEFAULT '',
+                        status_text TEXT DEFAULT '',
+                        assigned_account_id TEXT DEFAULT '',
+                        assigned_email TEXT DEFAULT '',
+                        order_id TEXT DEFAULT '',
+                        checked_at TEXT DEFAULT '',
+                        used_at TEXT DEFAULT '',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
                 for tbl, col_def in (
                     ("target_mailboxes", "expires_at TEXT DEFAULT ''"),
                     ("target_mailboxes", "last_check_msg TEXT DEFAULT ''"),
@@ -113,6 +130,11 @@ class WorkbenchDB:
                     ("accounts", "promo_summary TEXT DEFAULT ''"),
                     ("accounts", "promo_checked_at TEXT DEFAULT ''"),
                     ("accounts", "sms_status TEXT DEFAULT ''"),
+                    ("accounts", "recharge_status TEXT DEFAULT ''"),
+                    ("accounts", "recharge_cdk TEXT DEFAULT ''"),
+                    ("accounts", "recharge_task_id TEXT DEFAULT ''"),
+                    ("accounts", "recharge_message TEXT DEFAULT ''"),
+                    ("accounts", "recharged_at TEXT DEFAULT ''"),
                 ):
                     try:
                         conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_def}")
@@ -148,6 +170,8 @@ class WorkbenchDB:
             "auto_push_5020": bool(cfg.get("auto_push_5020", False)),
             "auto_recharge_5020": bool(cfg.get("auto_recharge_5020", False)),
             "link_5015_url": str(cfg.get("link_5015_url") or "http://127.0.0.1:5015"),
+            "ph5_api_base": str(cfg.get("ph5_api_base") or "https://maile123.bond"),
+            "auto_push_5015_after_plus": bool(cfg.get("auto_push_5015_after_plus", False)),
             "link_5015_password": str(cfg.get("link_5015_password") or ""),
             "auto_push_5015": bool(cfg.get("auto_push_5015", False)),
         }
@@ -176,10 +200,10 @@ class WorkbenchDB:
                     cfg[k] = max(lo, min(hi, int(updates[k])))
                 except (TypeError, ValueError):
                     pass
-        for bk in ("clear_chats", "logout_all", "auto_push_5020", "auto_recharge_5020", "auto_push_5015"):
+        for bk in ("clear_chats", "logout_all", "auto_push_5020", "auto_recharge_5020", "auto_push_5015", "auto_push_5015_after_plus"):
             if bk in updates:
                 cfg[bk] = bool(updates[bk])
-        for sk in ("browser_locale", "user_agent", "sentinel_sv", "link_5020_url", "link_5015_url"):
+        for sk in ("browser_locale", "user_agent", "sentinel_sv", "link_5020_url", "link_5015_url", "ph5_api_base"):
             if sk in updates:
                 cfg[sk] = str(updates[sk] or "").strip()
         for pk in ("link_5020_password", "link_5015_password"):
@@ -584,3 +608,132 @@ class WorkbenchDB:
                 continue
             out.append(d)
         return out
+
+
+    # --- Native Half-Price CDK Pool ---
+    def import_cdks(self, codes: list[str]) -> dict[str, int]:
+        now = _now_iso()
+        added = 0
+        skipped = 0
+        with self._lock:
+            conn = self._connect()
+            try:
+                for raw in codes:
+                    code = str(raw or "").strip()
+                    if not code or len(code) < 6:
+                        continue
+                    cur = conn.execute("SELECT code FROM cdks WHERE code=?", (code,)).fetchone()
+                    if cur:
+                        skipped += 1
+                    else:
+                        conn.execute(
+                            "INSERT INTO cdks(code, status, created_at, updated_at) VALUES(?, 'available', ?, ?)",
+                            (code, now, now),
+                        )
+                        added += 1
+                conn.commit()
+            finally:
+                conn.close()
+        return {"added": added, "skipped": skipped}
+
+    def list_cdks(self, status: str = "all", q: str = "") -> list[dict[str, Any]]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM cdks
+                    ORDER BY CASE status WHEN 'available' THEN 0 WHEN 'locked' THEN 1 WHEN 'used' THEN 2 ELSE 3 END,
+                             created_at DESC
+                    """
+                ).fetchall()
+            finally:
+                conn.close()
+        st = str(status or "all").strip().lower()
+        ql = str(q or "").strip().lower()
+        out = []
+        for r in rows:
+            d = dict(r)
+            if st and st != "all" and d["status"] != st:
+                continue
+            if ql and ql not in f"{d['code']} {d['assigned_email']} {d['plan_label']} {d['status_text']}".lower():
+                continue
+            out.append(d)
+        return out
+
+    def cdk_counts(self) -> dict[str, int]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute("SELECT status, COUNT(*) AS cnt FROM cdks GROUP BY status").fetchall()
+            finally:
+                conn.close()
+        res = {"available": 0, "locked": 0, "used": 0, "invalid": 0, "total": 0}
+        for r in rows:
+            st = str(r["status"] or "")
+            cnt = int(r["cnt"] or 0)
+            if st in res:
+                res[st] = cnt
+            res["total"] += cnt
+        return res
+
+    def claim_cdk(self, account_id: str, email: str) -> str | None:
+        now = _now_iso()
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT code FROM cdks WHERE status='available' ORDER BY created_at ASC LIMIT 1"
+                ).fetchone()
+                if not row:
+                    return None
+                code = str(row["code"])
+                conn.execute(
+                    "UPDATE cdks SET status='locked', assigned_account_id=?, assigned_email=?, updated_at=? WHERE code=?",
+                    (account_id, email, now, code),
+                )
+                conn.commit()
+                return code
+            finally:
+                conn.close()
+
+    def update_cdk(self, code: str, **kwargs: Any) -> None:
+        if not code or not kwargs:
+            return
+        allowed = {"status", "plan_label", "status_text", "assigned_account_id", "assigned_email", "order_id", "checked_at", "used_at"}
+        sets = []
+        vals = []
+        for k, v in kwargs.items():
+            if k in allowed:
+                sets.append(f"{k}=?")
+                vals.append(v)
+        if not sets:
+            return
+        sets.append("updated_at=?")
+        vals.append(_now_iso())
+        vals.append(code.strip())
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(f"UPDATE cdks SET {', '.join(sets)} WHERE code=?", vals)
+                conn.commit()
+            finally:
+                conn.close()
+
+    def release_cdk(self, code: str) -> None:
+        if not code:
+            return
+        self.update_cdk(code, status="available", assigned_account_id="", assigned_email="")
+
+    def delete_cdks(self, codes: list[str]) -> int:
+        if not codes:
+            return 0
+        with self._lock:
+            conn = self._connect()
+            try:
+                ph = ",".join("?" for _ in codes)
+                cur = conn.execute(f"DELETE FROM cdks WHERE code IN ({ph})", codes)
+                conn.commit()
+                return cur.rowcount
+            finally:
+                conn.close()

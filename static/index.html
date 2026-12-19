@@ -172,12 +172,13 @@
     <div class="brand">
       <div class="brand-logo">⇄</div>
       <div class="brand-text">
-        <strong>GPT 换绑流水线工作台</strong>
-        <span class="brand-sub">导入素材 → 协议换绑邮箱 → 换2FA全登出 → 拿最新Session → 防重导出</span>
+        <strong>GPT 全链路一体化工作台</strong>
+        <span class="brand-sub">换绑邮箱 → 换2FA全登出 → 拿Session查优惠 → 半价CDK开Plus → 自动送5015接码 → 六段式发货</span>
       </div>
     </div>
     <div class="tabs">
       <button type="button" class="tab active" data-tab="pipeline">流水线工作台</button>
+      <button type="button" class="tab" data-tab="plus">💎 半价开 Plus</button>
       <button type="button" class="tab" data-tab="pools">新邮箱库存池</button>
       <button type="button" class="tab" data-tab="settings">代理与系统设置</button>
     </div>
@@ -219,6 +220,7 @@
           <button type="button" class="pill-btn" data-filter="totp_done">已换2FA</button>
           <button type="button" class="pill-btn" data-filter="session_done">有Session</button>
           <button type="button" class="pill-btn" data-filter="has_promo">🎁 有优惠 (<span id="cntPromo">0</span>)</button>
+          <button type="button" class="pill-btn" data-filter="plus_done">💎 已开Plus (<span id="cntPlus">0</span>)</button>
           <button type="button" class="pill-btn" data-filter="finished">成品库</button>
           <button type="button" class="pill-btn" data-filter="unexported">未导出成品</button>
           <button type="button" class="pill-btn" data-filter="failed">异常</button>
@@ -238,8 +240,8 @@
           <button type="button" class="warn" id="btnProbePromos">🎁 查优惠</button>
           <button type="button" class="danger" id="btnStop" hidden>⏹ 停止</button>
           <button type="button" class="warn" id="btnRetryFailed">🔁 重跑失败</button>
-          <button type="button" class="primary" id="btnPush5020">📤 推到 5020</button>
-          <button type="button" class="good" id="btnPush5020Recharge">💎 5020半价开Plus</button>
+          <button type="button" class="good" id="btnRechargePlus">💎 半价开Plus (CDK <span id="cntCdkAvail">0</span>)</button>
+          <button type="button" class="danger" id="btnStopRecharge" hidden>⏹ 停止充值</button>
           <button type="button" class="primary" id="btnPush5015">📱 送5015接码</button>
           <button type="button" id="btnSync5015">🔄 同步接码</button>
           <button type="button" id="btnOpenExport">📤 导出 / 复制</button>
@@ -269,6 +271,61 @@
             <tbody id="accTbody">
               <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:32px">尚未导入账号，点击上方「＋ 导入账号」开始流水线</td></tr>
             </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 1.5: NATIVE HALF-PRICE PLUS & CDK POOL -->
+    <section id="panel-plus" hidden style="display:grid;gap:14px">
+      <details class="card pool-collapse">
+        <summary>
+          <div style="display:flex;align-items:center;gap:10px">
+            <h3 style="margin:0;font-size:15px">💎 半价 Plus CDK 卡密库</h3>
+            <span class="b good" id="cdkAvailBadge">可用 0 / 总 0</span>
+          </div>
+          <span class="toggle-hint"></span>
+        </summary>
+        <div class="pool-collapse-body">
+          <p style="margin:0 0 8px;color:var(--muted);font-size:12px">每行粘贴一张半价 Plus CDK 卡密（自动去重，充值时自动锁定并跳过失效卡密）</p>
+          <textarea id="impCdkText" style="min-height:130px" placeholder="粘贴 CDK 卡密，每行一条…"></textarea>
+          <div style="display:flex;gap:8px;margin-top:10px;justify-content:flex-end">
+            <button type="button" class="good" id="btnImpCdks">导入 CDK 卡密</button>
+          </div>
+        </div>
+      </details>
+
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+          <div class="pills" style="margin:0">
+            <button type="button" class="pill-btn active" data-cdk-status="all">全部 CDK</button>
+            <button type="button" class="pill-btn" data-cdk-status="available">可用</button>
+            <button type="button" class="pill-btn" data-cdk-status="locked">使用中</button>
+            <button type="button" class="pill-btn" data-cdk-status="used">已使用</button>
+            <button type="button" class="pill-btn" data-cdk-status="invalid">已失效</button>
+          </div>
+          <span class="chip" id="rechargeProgBadge">充值空闲</span>
+        </div>
+        <div class="toolbar" style="margin-bottom:12px">
+          <button type="button" class="good" id="btnStartAllPlus">🚀 一键给全部半价号开 Plus</button>
+          <button type="button" class="primary" id="btnInspectCdks">⚡ 批量测活 CDK</button>
+          <button type="button" class="warn" id="btnClearUsedCdks">🧹 清理已用/失效</button>
+          <button type="button" class="danger" id="btnDeleteCdks">删除选中</button>
+          <input type="text" id="cdkSearchInput" class="search-box" placeholder="搜索 CDK / 绑定账号…">
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:36px"><input type="checkbox" id="chkAllCdks"></th>
+                <th>CDK 卡密</th>
+                <th>套餐 / 状态说明</th>
+                <th>绑定账号 / 订单</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="cdkTbody"><tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">暂无 CDK 卡密，点击上方展开导入</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -393,34 +450,31 @@
         </div>
       </div>
 
-      <!-- Card 2: Linked Services (5020 & 5015) -->
+      <!-- Card 2: Native Half-Price Source & 5015 SMS Receiver -->
       <div class="card">
         <div class="cfg-head">
           <div>
-            <h3>联动工作台配置（5020 查号开 Plus / 5015 接码机）</h3>
-            <div style="font-size:12px;color:var(--muted);margin-top:2px">打通「换绑完成 → 自动推送到 5020 查号开 Plus / 推送到 5015 自动接码」全链路闭环。推送时自动携带最新邮箱、密码、新 2FA 密钥与 Session。</div>
+            <h3>半价充值源与 5015 接码机联动配置</h3>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px">已原生内置 5020 全部半价开 Plus 能力（无需再单独开 5020）；支持「换绑 → 半价开 Plus → 自动送 5015 接码」全链路闭环。</div>
           </div>
-          <span class="chip" id="linkStatusBadge">联动就绪</span>
+          <span class="chip" id="linkStatusBadge">就绪</span>
         </div>
         <div class="two-col">
           <div class="cfg-box">
             <div style="display:flex;justify-content:space-between;align-items:center">
-              <strong style="font-size:13.5px;color:#93c5fd">5020（ChatGPT Session Fetcher）</strong>
-              <button type="button" id="btnTest5020" style="padding:4px 10px;font-size:11.5px">测试连接</button>
+              <strong style="font-size:13.5px;color:#4ade80">💎 原生半价开 Plus 充值接口 (PH5)</strong>
             </div>
-            <label class="cfg-field">5020 服务地址（同机填 http://127.0.0.1:5020）<input type="text" id="cfg5020Url" placeholder="http://127.0.0.1:5020"></label>
-            <label class="cfg-field">5020 管理密码<input type="password" id="cfg5020Pw" placeholder="留空自动读取同机 .env 或保持不变"></label>
-            <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#cbd5e1"><input type="checkbox" id="cfgAuto5020"> 换绑成品后自动推送到 5020</label>
-            <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#4ade80"><input type="checkbox" id="cfgAutoRecharge5020"> 推送 5020 时自动启动半价开 Plus（使用 5020 CDK 池）</label>
+            <label class="cfg-field">充值接口地址（默认 https://maile123.bond）<input type="text" id="cfgPh5Base" placeholder="https://maile123.bond"></label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#4ade80"><input type="checkbox" id="cfgAuto5015AfterPlus"> 充完 Plus 后自动推送到 5015 接码队列</label>
           </div>
           <div class="cfg-box">
             <div style="display:flex;justify-content:space-between;align-items:center">
-              <strong style="font-size:13.5px;color:#4ade80">5015（Codex Auto SMS Receiver）</strong>
+              <strong style="font-size:13.5px;color:#93c5fd">📱 5015（Codex Auto SMS Receiver）</strong>
               <button type="button" id="btnTest5015" style="padding:4px 10px;font-size:11.5px">测试连接</button>
             </div>
             <label class="cfg-field">5015 接码机地址（同机填 http://127.0.0.1:5015）<input type="text" id="cfg5015Url" placeholder="http://127.0.0.1:5015"></label>
             <label class="cfg-field">5015 管理密码<input type="password" id="cfg5015Pw" placeholder="留空自动读取同机 .env 或保持不变"></label>
-            <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#cbd5e1"><input type="checkbox" id="cfgAuto5015"> 换绑成品后自动推送到 5015 接码队列</label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#cbd5e1"><input type="checkbox" id="cfgAuto5015"> 换绑成品后直接推送到 5015 接码队列</label>
           </div>
         </div>
         <div class="toolbar" style="margin-top:12px">
@@ -584,8 +638,10 @@
         btn.classList.add('active');
         const tab = btn.dataset.tab;
         $('panel-pipeline').hidden = tab !== 'pipeline';
+        $('panel-plus').hidden = tab !== 'plus';
         $('panel-pools').hidden = tab !== 'pools';
         $('panel-settings').hidden = tab !== 'settings';
+        if(tab === 'plus') loadCdks();
         if(tab === 'pools') loadPools();
         if(tab === 'settings') loadSettings();
       };
@@ -613,8 +669,16 @@
       $('cntFailed').textContent = c.failed;
       $('cntTotal').textContent = c.total;
       if($('cntPromo')) $('cntPromo').textContent = c.promo_hit || 0;
-      $('topDot').className = 'dot ' + (p.running ? 'run' : '');
-      $('topStatus').textContent = p.running ? `流水线运行中 ${p.done}/${p.total}` : `就绪 · 代理 ${d.proxy_count} 条`;
+      if($('cntPlus')) $('cntPlus').textContent = c.plus_done || 0;
+      const cdks = d.cdks || {available:0, total:0};
+      const rch = d.recharge || {running:false, done:0, total:0, ok:0, fail:0};
+      if($('cntCdkAvail')) $('cntCdkAvail').textContent = cdks.available || 0;
+      if($('cdkAvailBadge')) $('cdkAvailBadge').textContent = `可用 ${cdks.available||0} / 总 ${cdks.total||0}`;
+      if($('btnStopRecharge')) $('btnStopRecharge').hidden = !rch.running;
+      if($('rechargeProgBadge')) $('rechargeProgBadge').textContent = rch.running ? `充值中 ${rch.done}/${rch.total} (成功 ${rch.ok})` : `充值空闲 · 可用 CDK ${cdks.available||0}`;
+      const anyRun = !!(p.running || rch.running);
+      $('topDot').className = 'dot ' + (anyRun ? 'run' : '');
+      $('topStatus').textContent = p.running ? `流水线运行中 ${p.done}/${p.total}` : (rch.running ? `半价开Plus中 ${rch.done}/${rch.total}` : `就绪 · 代理 ${d.proxy_count} 条 · CDK ${cdks.available||0}`);
       $('btnStop').hidden = !p.running;
       $('progWrap').hidden = !p.running && p.total === 0;
       if(p.total > 0){
@@ -633,7 +697,7 @@
       }
       if($('poolOutlookBadge')) $('poolOutlookBadge').textContent = `可用 ${oAv} / 总 ${pools.outlook?.total || 0}`;
       if($('poolIcloudBadge')) $('poolIcloudBadge').textContent = `可用 ${iAv} / 总 ${pools.icloud?.total || 0}`;
-      return p.running;
+      return anyRun;
     }
 
     async function loadAccounts(){
@@ -661,7 +725,7 @@
               ${a.plan_type?`<span class="b purple">${esc(a.plan_type.toUpperCase())}</span>`:''}
               ${(a.promos && a.promos.length) ? a.promos.map(p => `<span class="b warn" title="活动ID: ${esc(p.campaign_id||'-')}">🎁 ${esc(p.label)}</span>`).join('') : (a.promo_checked_at ? `<span class="b">无优惠</span>` : '')}
               ${a.exported_at?`<span class="b warn">已导出×${a.export_count||1}</span>`:''}
-              ${a.pushed_5020_at?`<span class="b blue">已推5020</span>`:''}
+              ${a.recharge_status==='success'?`<span class="b good">💎Plus已充</span>`:(a.recharge_status==='running'?`<span class="b warn">💎充值中</span>`:'')}
               ${a.pushed_5015_at?`<span class="b good">已推5015</span>`:''}
               ${a.sms_status?`<span class="b purple">📱 ${esc(a.sms_status)}</span>`:''}
             </div>
@@ -671,6 +735,7 @@
           <td>
             <span class="b ${stCls}">${esc(a.stage || a.status)}</span>
             ${a.message ? `<div class="email-sub" style="max-width:300px;word-break:break-word">${esc(a.message)}</div>` : ''}
+            ${a.recharge_message && a.recharge_status!=='success' ? `<div class="email-sub" style="max-width:300px;color:#fcd34d;word-break:break-word">💎 ${esc(a.recharge_message)}</div>` : ''}
           </td>
           <td>
             <div class="row-actions">
@@ -680,7 +745,7 @@
               <button type="button" onclick="runIds(['${esc(a.id)}'],'session_only')">🔑拿Session</button>
               <button type="button" onclick="openMaterial('${esc(a.id)}')">素材/2FA/日志</button>
               ${a.has_session?`<button type="button" class="primary" onclick="openSession('${esc(a.id)}')">Session</button><button type="button" onclick="refreshSess1s('${esc(a.id)}')">⚡1s刷</button><button type="button" class="warn" onclick="probePromos(['${esc(a.id)}'])">🎁查优惠</button>`:''}
-              <button type="button" class="good" onclick="pushIds(['${esc(a.id)}'],'5020',{auto_recharge:true})">💎半价开Plus</button>
+              <button type="button" class="good" onclick="rechargePlusIds(['${esc(a.id)}'])">💎半价开Plus</button>
               <button type="button" class="primary" onclick="pushIds(['${esc(a.id)}'],'5015',{auto_submit:true})">📱送5015接码</button>
               <button type="button" onclick="editNote('${esc(a.id)}')">📝备注</button>
               <button type="button" class="danger" onclick="deleteOne('${esc(a.id)}','${esc(a.current_email)}')">删除</button>
@@ -770,8 +835,18 @@
         selectedIds.delete(id); toast('已删除'); refreshAll();
       }catch(e){ toast(e.message); }
     };
-    $('btnPush5020').onclick = () => pushIds(selOrAll(), '5020', {auto_recharge: false});
-    $('btnPush5020Recharge').onclick = () => pushIds(selOrAll(), '5020', {auto_recharge: true});
+    window.rechargePlusIds = async (ids) => {
+      try{
+        const d = await api('/api/wb/recharge/start', {method:'POST', body:JSON.stringify({account_ids: ids && ids.length ? ids : []})});
+        toast(`已启动原生半价开 Plus（共 ${d.recharge?.total || 0} 个账号）`);
+        refreshAll();
+      }catch(e){ toast('启动半价开 Plus 失败：' + e.message); }
+    };
+    $('btnRechargePlus').onclick = () => rechargePlusIds(selOrAll());
+    $('btnStopRecharge').onclick = async () => {
+      await api('/api/wb/recharge/stop', {method:'POST'});
+      toast('已发送停止充值信号'); refreshAll();
+    };
     $('btnPush5015').onclick = () => pushIds(selOrAll(), '5015', {auto_submit: true});
     $('btnSync5015').onclick = async () => {
       try{
@@ -896,11 +971,8 @@
       $('cfgClearChats').checked = !!s.clear_chats;
       $('cfgLogoutAll').checked = !!s.logout_all;
 
-      $('cfg5020Url').value = s.link_5020_url || 'http://127.0.0.1:5020';
-      $('cfg5020Pw').value = '';
-      $('cfg5020Pw').placeholder = s.link_5020_password_set ? '已配置（留空保持不变）' : '留空自动读取同机 .env';
-      $('cfgAuto5020').checked = !!s.auto_push_5020;
-      if($('cfgAutoRecharge5020')) $('cfgAutoRecharge5020').checked = !!s.auto_recharge_5020;
+      $('cfgPh5Base').value = s.ph5_api_base || 'https://maile123.bond';
+      $('cfgAuto5015AfterPlus').checked = !!s.auto_push_5015_after_plus;
 
       $('cfg5015Url').value = s.link_5015_url || 'http://127.0.0.1:5015';
       $('cfg5015Pw').value = '';
@@ -909,8 +981,8 @@
 
       renderChainState(cd.chain || {});
       api('/api/wb/link/status').then(ls => {
-        const l5020 = ls.links?.['5020'] || {}, l5015 = ls.links?.['5015'] || {};
-        $('linkStatusBadge').textContent = `5020 ${l5020.ok ? `✅ CDK ${l5020.cdk_available}/${l5020.cdk_total}` : '❌'} · 5015 ${l5015.ok ? '✅' : '❌'}`;
+        const l5015 = ls.links?.['5015'] || {};
+        $('linkStatusBadge').textContent = `5015 接码机 ${l5015.ok ? '✅ 在线' : '❌ 离线'}`;
       }).catch(()=>{});
     }
     function renderChainState(c){
@@ -948,29 +1020,105 @@
     $('btnSaveLinkSettings').onclick = async () => {
       try{
         const body = {
-          link_5020_url: $('cfg5020Url').value.trim(),
-          auto_push_5020: $('cfgAuto5020').checked,
-          auto_recharge_5020: $('cfgAutoRecharge5020')?.checked || false,
+          ph5_api_base: $('cfgPh5Base').value.trim() || 'https://maile123.bond',
+          auto_push_5015_after_plus: $('cfgAuto5015AfterPlus').checked,
           link_5015_url: $('cfg5015Url').value.trim(),
           auto_push_5015: $('cfgAuto5015').checked,
         };
-        if($('cfg5020Pw').value.trim()) body.link_5020_password = $('cfg5020Pw').value.trim();
         if($('cfg5015Pw').value.trim()) body.link_5015_password = $('cfg5015Pw').value.trim();
         await api('/api/wb/settings', {method:'POST', body:JSON.stringify(body)});
-        toast('联动配置已保存'); loadSettings();
+        toast('配置已保存'); loadSettings();
       }catch(e){ toast(e.message); }
     };
-    async function testLink(service){
+    $('btnTest5015').onclick = async () => {
       try{
-        const url = service === '5020' ? $('cfg5020Url').value.trim() : $('cfg5015Url').value.trim();
-        const password = service === '5020' ? $('cfg5020Pw').value.trim() : $('cfg5015Pw').value.trim();
-        toast(`正在测试 ${service} 连接…`);
-        const d = await api('/api/wb/link/test', {method:'POST', body:JSON.stringify({service, url, password})});
+        toast('正在测试 5015 接码机连接…');
+        const d = await api('/api/wb/link/test', {method:'POST', body:JSON.stringify({service:'5015', url:$('cfg5015Url').value.trim(), password:$('cfg5015Pw').value.trim()})});
         toast('✅ ' + d.detail);
-      }catch(e){ toast(`❌ ${service} 测试失败：` + e.message); }
+      }catch(e){ toast('❌ 5015 测试失败：' + e.message); }
+    };
+
+    // --- Native CDK Pool Tab ---
+    let currentCdkStatus = 'all', cdkItemsCache = [], selectedCdkCodes = new Set();
+    document.querySelectorAll('[data-cdk-status]').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('[data-cdk-status]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentCdkStatus = btn.dataset.cdkStatus || 'all';
+        loadCdks();
+      };
+    });
+    $('cdkSearchInput').oninput = () => loadCdks();
+    async function loadCdks(){
+      try{
+        const q = encodeURIComponent($('cdkSearchInput').value.trim());
+        const d = await api(`/api/wb/cdks?status=${encodeURIComponent(currentCdkStatus)}&q=${q}`);
+        cdkItemsCache = d.items || [];
+        const c = d.counts || {available:0, total:0};
+        $('cdkAvailBadge').textContent = `可用 ${c.available||0} / 总 ${c.total||0}`;
+        const tb = $('cdkTbody');
+        if(!cdkItemsCache.length){
+          tb.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">当前筛选下暂无 CDK 卡密</td></tr>';
+          return;
+        }
+        const stMap = {available:['可用','good'], locked:['使用中','warn'], used:['已使用',''], invalid:['已失效','bad']};
+        tb.innerHTML = cdkItemsCache.map(x => {
+          const [txt, cls] = stMap[x.status] || [x.status, ''];
+          const chk = selectedCdkCodes.has(x.code) ? 'checked' : '';
+          return `<tr>
+            <td><input type="checkbox" class="cdk-chk" data-code="${esc(x.code)}" ${chk}></td>
+            <td><code style="font-size:12px;color:#f8fafc">${esc(x.code)}</code></td>
+            <td style="font-size:12px;color:var(--muted)">${esc([x.plan_label, x.status_text].filter(Boolean).join(' · ') || '-')}</td>
+            <td style="font-size:12px;color:#93c5fd">${esc(x.assigned_email || '-')}${x.order_id?`<div class="email-sub">订单: ${esc(x.order_id)}</div>`:''}</td>
+            <td><span class="b ${cls}">${txt}</span></td>
+            <td>
+              <div class="row-actions">
+                <button type="button" onclick="copyText('${esc(x.code)}','CDK')">复制</button>
+                <button type="button" class="good" onclick="inspectCdkCodes(['${esc(x.code)}'])">测活</button>
+                <button type="button" class="danger" onclick="deleteCdkCodes(['${esc(x.code)}'])">删除</button>
+              </div>
+            </td>
+          </tr>`;
+        }).join('');
+        tb.querySelectorAll('.cdk-chk').forEach(el => {
+          el.onchange = () => { el.checked ? selectedCdkCodes.add(el.dataset.code) : selectedCdkCodes.delete(el.dataset.code); };
+        });
+      }catch(e){ toast(e.message); }
     }
-    $('btnTest5020').onclick = () => testLink('5020');
-    $('btnTest5015').onclick = () => testLink('5015');
+    $('chkAllCdks').onchange = e => {
+      selectedCdkCodes.clear();
+      if(e.target.checked) cdkItemsCache.forEach(x => selectedCdkCodes.add(x.code));
+      loadCdks();
+    };
+    $('btnImpCdks').onclick = async () => {
+      try{
+        const d = await api('/api/wb/cdks/import', {method:'POST', body:JSON.stringify({text: $('impCdkText').value})});
+        toast(`导入完成：新增 ${d.added}，重复跳过 ${d.skipped}`);
+        $('impCdkText').value = '';
+        loadCdks(); loadOverview();
+      }catch(e){ toast('导入失败：' + e.message); }
+    };
+    window.inspectCdkCodes = async (codes) => {
+      toast('正在测活 CDK…');
+      try{
+        const d = await api('/api/wb/cdks/inspect', {method:'POST', body:JSON.stringify({codes: codes && codes.length ? codes : []})});
+        toast(`测活完成：可用 ${d.usable} / 检测 ${d.checked}，失效 ${d.invalid}`);
+        loadCdks(); loadOverview();
+      }catch(e){ toast(e.message); }
+    };
+    window.deleteCdkCodes = async (codes) => {
+      if(!codes || !codes.length) return toast('请先勾选 CDK');
+      const d = await api('/api/wb/cdks/delete', {method:'POST', body:JSON.stringify({codes})});
+      selectedCdkCodes.clear(); toast(`已删除 ${d.count} 张 CDK`); loadCdks(); loadOverview();
+    };
+    $('btnInspectCdks').onclick = () => inspectCdkCodes(Array.from(selectedCdkCodes));
+    $('btnDeleteCdks').onclick = () => deleteCdkCodes(Array.from(selectedCdkCodes));
+    $('btnClearUsedCdks').onclick = () => {
+      const codes = cdkItemsCache.filter(x => ['used','invalid'].includes(x.status)).map(x => x.code);
+      if(!codes.length) return toast('没有已使用或失效的 CDK');
+      deleteCdkCodes(codes);
+    };
+    $('btnStartAllPlus').onclick = () => rechargePlusIds([]);
 
     $('btnStartChain').onclick = async () => {
       try{
