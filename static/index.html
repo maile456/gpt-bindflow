@@ -2,199 +2,1192 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>邮箱换绑</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#070d19">
+  <title>GPT 换绑流水线工作台</title>
   <style>
-    :root{font-family:Inter,"Segoe UI",sans-serif;color:#182230;background:#f5f7fb;line-height:1.45}
-    *{box-sizing:border-box}body{margin:0}.shell{max-width:1120px;margin:0 auto;padding:28px 18px 44px}
-    h1{font-size:28px;margin:0 0 5px}.sub{color:#6b7787;margin:0 0 22px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-    .card{background:#fff;border:1px solid #e3e8ef;border-radius:14px;padding:18px;box-shadow:0 5px 18px #1b2b3d0b}
-    .card h2{font-size:16px;margin:0 0 10px}.hint{color:#7b8794;font-size:12px;margin:0 0 10px}
-    textarea{width:100%;min-height:158px;resize:vertical;border:1px solid #cfd8e3;border-radius:9px;padding:11px;font:13px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;outline:none}
-    textarea:focus,input:focus{border-color:#4f83ff;box-shadow:0 0 0 3px #4f83ff1c}
-    .settings{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-top:16px}.field{display:flex;flex-direction:column;gap:5px;font-size:12px;color:#667384}
-    input{width:110px;border:1px solid #cfd8e3;border-radius:8px;padding:9px;font-size:14px;outline:none}.actions{margin-left:auto;display:flex;gap:9px}
-    button{border:0;border-radius:9px;padding:10px 18px;font-weight:600;cursor:pointer;background:#2563eb;color:white}button:disabled{opacity:.55;cursor:wait}
-    button.secondary{background:#eef2f7;color:#344255}.statusbar{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}.pill{background:#fff;border:1px solid #e3e8ef;border-radius:10px;padding:9px 13px;min-width:112px}.pill small{display:block;color:#7b8794;font-size:11px}.pill strong{font-size:17px}
-    .result{margin-top:16px}.result-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.result-head h2{margin:0}.export-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.export-actions button{padding:7px 11px;font-size:12px}.credential-state{margin:0 0 10px;color:#7b8794;font-size:12px}.credential-tools{display:flex;align-items:end;gap:9px;flex-wrap:wrap;padding:11px 12px;margin:0 0 12px;border:1px solid #e3e8ef;border-radius:10px;background:#fafbfc}.credential-tools .field{min-width:210px}.credential-tools select{border:1px solid #cfd8e3;border-radius:8px;background:#fff;padding:9px 32px 9px 10px;font-size:13px;color:#344255;outline:none}.credential-tools select:focus{border-color:#4f83ff;box-shadow:0 0 0 3px #4f83ff1c}.credential-tools button{padding:9px 12px;font-size:12px}.credential-tools .tool-note{color:#7b8794;font-size:12px;margin-right:auto}.table-wrap{overflow:auto;border:1px solid #e3e8ef;border-radius:10px}.table{width:100%;border-collapse:collapse;min-width:820px;background:#fff}.table th,.table td{text-align:left;padding:10px 12px;border-bottom:1px solid #edf0f4;font-size:13px}.table th{color:#657286;background:#fafbfc;font-weight:600}.table tr:last-child td{border-bottom:0}
-    .tag{display:inline-flex;padding:3px 8px;border-radius:999px;font-size:12px;background:#eef2f7;color:#596779}.tag.ok{background:#e8f7ef;color:#18794e}.tag.bad{background:#fff0f0;color:#b42318}.tag.run{background:#fff6dd;color:#9a6700}
-    pre{margin:0;white-space:pre-wrap;max-height:240px;overflow:auto;background:#111827;color:#d5deea;border-radius:10px;padding:13px;font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}.footer{color:#8290a0;font-size:12px;margin-top:14px}
-    @media(max-width:760px){.grid{grid-template-columns:1fr}.actions{margin-left:0;width:100%}.actions button{flex:1}.result-head{align-items:flex-start;flex-direction:column;width:100%}.export-actions{width:100%;justify-content:stretch}.export-actions button{flex:1}.credential-tools{align-items:stretch}.credential-tools .field{width:100%;min-width:0}.credential-tools select,.credential-tools button{flex:1}.credential-tools .tool-note{width:100%;margin:0}}
+    :root{
+      color-scheme:dark;
+      --bg:#070d19;--surface:#0f172a;--surface-2:#17233a;--surface-hover:#1d2c48;
+      --border:rgba(148,163,184,.16);--border-strong:rgba(148,163,184,.28);
+      --text:#edf2ff;--muted:#8ea0be;--primary:#3b82f6;--good:#22c55e;--warn:#f59e0b;--bad:#ef4444;--purple:#a855f7;
+    }
+    [hidden]{display:none!important}
+    *{box-sizing:border-box}
+    html,body{margin:0;overflow-x:hidden;-webkit-tap-highlight-color:transparent}
+    body{
+      min-height:100vh;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+      font-size:14px;line-height:1.5;color:var(--text);
+      background:radial-gradient(900px 480px at 12% -10%,rgba(59,130,246,.14),transparent 60%),
+                 radial-gradient(760px 420px at 90% 0%,rgba(168,85,247,.10),transparent 55%),var(--bg);
+    }
+    .topbar{
+      position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:14px;
+      padding:12px 24px;background:rgba(15,23,42,.86);backdrop-filter:blur(14px);border-bottom:1px solid var(--border);
+    }
+    .brand{display:flex;align-items:center;gap:11px;min-width:0}
+    .brand-logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#3b82f6,#8b5cf6);display:grid;place-items:center;font-weight:800;font-size:16px;color:#fff;box-shadow:0 4px 16px rgba(59,130,246,.35)}
+    .brand-text strong{display:block;font-size:15px;letter-spacing:-.01em}
+    .brand-sub{font-size:11px;color:var(--muted)}
+    .tabs{display:flex;gap:4px;background:rgba(7,13,25,.6);padding:4px;border-radius:10px;border:1px solid var(--border)}
+    .tab{background:transparent;border:0;color:var(--muted);padding:6px 14px;border-radius:7px;cursor:pointer;font-weight:600;font-size:13px;transition:all .15s}
+    .tab.active{background:var(--surface-2);color:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+    .topbar-right{display:flex;align-items:center;gap:8px}
+    .chip{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;font-size:12px;border:1px solid var(--border);background:rgba(7,13,25,.65);color:#cbd5e1}
+    .dot{width:7px;height:7px;border-radius:50%;background:var(--good);box-shadow:0 0 8px rgba(34,197,94,.7)}
+    .dot.run{background:var(--warn);box-shadow:0 0 8px rgba(245,158,11,.8);animation:pulse 1.4s infinite}
+    @keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+
+    .container{max-width:1380px;margin:18px auto 64px;padding:0 20px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+    .container>*{min-width:0;max-width:100%}
+
+    /* 3-stage pipeline header (exact 5020 feel) */
+    .stage-row{display:grid;grid-template-columns:1fr 22px 1fr 22px 1fr 150px;gap:10px;align-items:stretch}
+    .stage-arrow{display:grid;place-items:center;color:#475569;font-size:16px;font-weight:700}
+    .stage-card{
+      background:linear-gradient(180deg,rgba(23,35,58,.75),rgba(15,23,42,.92));
+      border:1px solid var(--border);border-radius:14px;padding:14px 16px;cursor:pointer;
+      display:flex;flex-direction:column;justify-content:space-between;gap:6px;transition:all .16s;
+    }
+    .stage-card:hover,.stage-card.active{border-color:#3b82f6;box-shadow:0 0 0 1px rgba(59,130,246,.35)}
+    .stage-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .stage-title{font-size:13px;font-weight:700;color:#cbd5e1}
+    .stage-num{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums;color:#60a5fa}
+    .stage-card.good .stage-num{color:#4ade80}
+    .stage-card.warn .stage-num{color:#fbbf24}
+    .stage-desc{font-size:11px;color:var(--muted)}
+    .stage-side{display:grid;gap:8px}
+    .mini-stat{
+      display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:10px;
+      border:1px solid var(--border);background:rgba(15,23,42,.88);cursor:pointer;font-size:12px;font-weight:600;
+    }
+    .mini-stat.bad{border-color:rgba(239,68,68,.35);color:#fca5a5}
+    .mini-stat.all{border-color:rgba(59,130,246,.4);color:#93c5fd}
+
+    .card{background:rgba(15,23,42,.88);border:1px solid var(--border);border-radius:14px;padding:15px 17px;box-shadow:0 10px 30px rgba(0,0,0,.22)}
+    .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+    .pills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+    .pill-btn{
+      border:1px solid var(--border);background:rgba(7,13,25,.6);color:var(--muted);
+      padding:5px 11px;border-radius:999px;font-size:12px;font-weight:600;cursor:pointer;transition:all .14s;
+    }
+    .pill-btn:hover{color:#fff;border-color:var(--border-strong)}
+    .pill-btn.active{background:rgba(59,130,246,.2);border-color:#3b82f6;color:#93c5fd}
+
+    button{
+      border:1px solid var(--border);border-radius:9px;padding:7px 13px;font-size:12.5px;font-weight:650;
+      cursor:pointer;background:var(--surface-2);color:#e2e8f0;transition:all .14s;
+    }
+    button:hover:not(:disabled){background:var(--surface-hover);border-color:var(--border-strong)}
+    button:disabled{opacity:.45;cursor:not-allowed}
+    button.primary{border:0;background:linear-gradient(135deg,#3b82f6,#2563eb);color:#fff;box-shadow:0 3px 12px rgba(37,99,235,.3)}
+    button.good{border:0;background:linear-gradient(135deg,#10b981,#059669);color:#fff}
+    button.warn{border-color:rgba(245,158,11,.4);background:rgba(245,158,11,.15);color:#fcd34d}
+    button.danger{border-color:rgba(239,68,68,.4);background:rgba(239,68,68,.14);color:#fca5a5}
+
+    input[type=text],input[type=number],input[type=password],select,textarea{
+      border:1px solid var(--border);border-radius:9px;background:#060c18;color:var(--text);
+      padding:8px 11px;font-size:13px;outline:none;width:100%;
+    }
+    .cfg-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+    .cfg-head h3{margin:0;font-size:15px}
+    .cfg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px}
+    .cfg-grid-2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+    .cfg-field{display:grid;gap:5px;font-size:12px;color:var(--muted)}
+    .cfg-box{padding:12px 14px;border-radius:11px;border:1px solid var(--border);background:rgba(7,13,25,.55);display:grid;gap:10px}
+    .note-tag{font-size:11px;color:#fcd34d;margin-top:3px;word-break:break-word}
+    @media(max-width:760px){.cfg-grid-2{grid-template-columns:1fr}}
+    input:focus,select:focus,textarea:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(59,130,246,.16)}
+    textarea{width:100%;min-height:160px;font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;resize:vertical}
+    .search-box{margin-left:auto;width:auto!important;min-width:230px}
+
+    .prog-wrap{margin-top:10px;display:grid;gap:5px}
+    .prog-track{height:6px;border-radius:999px;background:rgba(148,163,184,.14);overflow:hidden}
+    .prog-fill{height:100%;width:0%;background:linear-gradient(90deg,#3b82f6,#22c55e);transition:width .3s}
+    .prog-meta{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
+
+    .table-wrap{overflow:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--border);border-radius:11px;background:#08101f}
+    table{width:100%;border-collapse:collapse;min-width:860px}
+    th,td{padding:11px 12px;border-bottom:1px solid var(--border);text-align:left;vertical-align:middle;font-size:13px}
+    th{background:rgba(15,23,42,.95);color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.05em;position:sticky;top:0}
+    tbody tr:hover{background:rgba(59,130,246,.06)}
+    .email-main{font-weight:700;color:#f8fafc;word-break:break-all}
+    .email-sub{font-size:11px;color:var(--muted);margin-top:2px}
+    .badges{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+    .b{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:700;background:rgba(148,163,184,.14);color:#cbd5e1}
+    .b.good{background:rgba(34,197,94,.16);color:#4ade80}
+    .b.blue{background:rgba(59,130,246,.18);color:#93c5fd}
+    .b.purple{background:rgba(168,85,247,.18);color:#d8b4fe}
+    .b.warn{background:rgba(245,158,11,.16);color:#fcd34d}
+    .b.bad{background:rgba(239,68,68,.16);color:#fca5a5}
+    .row-actions{display:flex;flex-wrap:wrap;gap:5px}
+    .row-actions button{padding:5px 9px;font-size:11.5px}
+
+    /* Dialogs */
+    dialog{
+      width:min(780px,calc(100vw - 20px));max-height:90dvh;padding:0;border:1px solid var(--border-strong);
+      border-radius:15px;background:#0d1729;color:var(--text);box-shadow:0 24px 80px rgba(0,0,0,.7);
+    }
+    dialog::backdrop{background:rgba(2,6,16,.75);backdrop-filter:blur(4px)}
+    .dlg-head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--border)}
+    .dlg-head h3{margin:0;font-size:15px}
+    .dlg-body{padding:16px 18px;max-height:calc(90dvh - 118px);overflow:auto;display:grid;gap:12px}
+    .dlg-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--border)}
+    .two-col{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .totp-box{padding:12px 14px;border-radius:11px;border:1px solid rgba(34,197,94,.35);background:rgba(16,185,129,.08);display:flex;align-items:center;justify-content:space-between;gap:10px}
+    .totp-code{font:800 26px/1 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:4px;color:#4ade80;cursor:pointer}
+    pre.log-box{margin:0;max-height:240px;overflow:auto;padding:11px;border-radius:9px;background:#050a14;border:1px solid var(--border);font:11.5px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;color:#cbd5e1;white-space:pre-wrap}
+    .proxy-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px;margin-top:10px}
+    .proxy-item{padding:8px 10px;border-radius:9px;border:1px solid var(--border);background:#08101f;font:12px ui-monospace,SFMono-Regular,Consolas,monospace}
+    .proxy-item.ok{border-color:rgba(34,197,94,.4);color:#86efac}
+    .proxy-item.bad{border-color:rgba(239,68,68,.4);color:#fca5a5}
+    details.pool-collapse{padding:0;overflow:hidden}
+    details.pool-collapse>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 16px;cursor:pointer;list-style:none;user-select:none}
+    details.pool-collapse>summary::-webkit-details-marker{display:none}
+    details.pool-collapse>summary .toggle-hint{font-size:11px;color:#93c5fd;padding:3px 9px;border-radius:999px;border:1px solid rgba(59,130,246,.32);background:rgba(59,130,246,.12)}
+    details.pool-collapse[open]>summary{border-bottom:1px solid var(--border)}
+    details.pool-collapse[open]>summary .toggle-hint::after{content:' 收起'}
+    details.pool-collapse:not([open])>summary .toggle-hint::after{content:' ＋ 展开倒入'}
+    .pool-collapse-body{padding:14px 16px}
+    #toast{position:fixed;right:18px;bottom:18px;z-index:99;padding:10px 15px;border-radius:10px;background:#17233a;border:1px solid #3b82f6;color:#fff;font-size:13px;display:none;box-shadow:0 12px 32px rgba(0,0,0,.5)}
+
+    @media(max-width:960px){
+      .stage-row{grid-template-columns:1fr 1fr}
+      .stage-arrow{display:none}
+      .stage-side{grid-column:1/-1;grid-template-columns:1fr 1fr}
+      .two-col{grid-template-columns:1fr}
+    }
+    @media(max-width:760px){
+      .topbar{padding:10px 12px;flex-wrap:wrap}
+      .brand-sub{display:none}
+      .container{padding:0 10px;margin:12px auto 40px}
+      .search-box{margin-left:0;width:100%}
+      input,select,textarea{font-size:16px!important}
+      .stage-row{grid-template-columns:1fr}
+    }
   </style>
 </head>
 <body>
-  <main class="shell">
-    <h1>邮箱换绑</h1>
-    <p class="sub">登录 → 自动取码 → 换绑 → 轮询结果</p>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">⇄</div>
+      <div class="brand-text">
+        <strong>GPT 换绑流水线工作台</strong>
+        <span class="brand-sub">导入素材 → 协议换绑邮箱 → 换2FA全登出 → 拿最新Session → 防重导出</span>
+      </div>
+    </div>
+    <div class="tabs">
+      <button type="button" class="tab active" data-tab="pipeline">流水线工作台</button>
+      <button type="button" class="tab" data-tab="pools">新邮箱库存池</button>
+      <button type="button" class="tab" data-tab="settings">代理与系统设置</button>
+    </div>
+    <div class="topbar-right">
+      <span class="chip"><span class="dot" id="topDot"></span><span id="topStatus">就绪</span></span>
+      <form method="post" action="/logout" style="margin:0"><button type="submit">退出</button></form>
+    </div>
+  </header>
 
-    <section class="grid">
-      <div class="card"><h2>登录账号</h2><p class="hint">每行：邮箱----密码----BASE32_TOTP_SECRET</p><textarea id="loginText" spellcheck="false" placeholder="source@example.com----password----BASE32_TOTP_SECRET"></textarea></div>
-      <div class="card"><h2>换绑邮箱</h2><p class="hint">每行：邮箱----HTTP(S)取码地址；按行配对</p><textarea id="changeText" spellcheck="false" placeholder="new@example.com----http://127.0.0.1:3211/api/mail/latest?email=..."></textarea></div>
+  <main class="container">
+    <!-- TAB 1: PIPELINE -->
+    <section id="panel-pipeline" style="display:grid;gap:14px">
+      <div class="stage-row">
+        <div class="stage-card" data-filter="pending">
+          <div class="stage-top"><span class="stage-title">① 待加工</span><span class="stage-num" id="cntPending">0</span></div>
+          <div class="stage-desc">新导入 / 等待换绑邮箱与 2FA</div>
+        </div>
+        <div class="stage-arrow">→</div>
+        <div class="stage-card warn" data-filter="email_done">
+          <div class="stage-top"><span class="stage-title">② 已换绑邮箱</span><span class="stage-num" id="cntEmail">0</span></div>
+          <div class="stage-desc">已换新邮箱 · 2FA已换 <b id="cntTotp">0</b> · Session <b id="cntSess">0</b></div>
+        </div>
+        <div class="stage-arrow">→</div>
+        <div class="stage-card good" data-filter="finished">
+          <div class="stage-top"><span class="stage-title">③ 成品库</span><span class="stage-num" id="cntFinished">0</span></div>
+          <div class="stage-desc">邮箱+2FA+Session全就绪 · 未导出 <b id="cntUnexp">0</b></div>
+        </div>
+        <div class="stage-side">
+          <div class="mini-stat bad" data-filter="failed"><span>异常</span><b id="cntFailed">0</b></div>
+          <div class="mini-stat all" data-filter="all"><span>全部</span><b id="cntTotal">0</b></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="pills" id="filterPills">
+          <button type="button" class="pill-btn active" data-filter="all">全部</button>
+          <button type="button" class="pill-btn" data-filter="pending">待加工</button>
+          <button type="button" class="pill-btn" data-filter="email_done">已换绑邮箱</button>
+          <button type="button" class="pill-btn" data-filter="totp_done">已换2FA</button>
+          <button type="button" class="pill-btn" data-filter="session_done">有Session</button>
+          <button type="button" class="pill-btn" data-filter="has_promo">🎁 有优惠 (<span id="cntPromo">0</span>)</button>
+          <button type="button" class="pill-btn" data-filter="finished">成品库</button>
+          <button type="button" class="pill-btn" data-filter="unexported">未导出成品</button>
+          <button type="button" class="pill-btn" data-filter="failed">异常</button>
+        </div>
+
+        <div class="toolbar">
+          <button type="button" class="primary" id="btnOpenImport">＋ 导入账号</button>
+          <select id="targetPoolSelect" title="选择换绑时自动分配的新邮箱池" style="width:auto;height:33px;padding:4px 10px;font-size:12px;border-color:rgba(59,130,246,.45);color:#93c5fd">
+            <option value="outlook">换绑池：微软 Outlook (0)</option>
+            <option value="icloud">换绑池：iCloud (0)</option>
+            <option value="auto">换绑池：自动混用 (0)</option>
+          </select>
+          <button type="button" class="good" id="btnRunFull">🚀 一键全流水线</button>
+          <button type="button" id="btnRunEmail">✉ 换绑邮箱</button>
+          <button type="button" class="warn" id="btnRunTotp">🔐 换 2FA</button>
+          <button type="button" id="btnRunSession">🔑 拿 Session</button>
+          <button type="button" class="warn" id="btnProbePromos">🎁 查优惠</button>
+          <button type="button" class="danger" id="btnStop" hidden>⏹ 停止</button>
+          <button type="button" class="warn" id="btnRetryFailed">🔁 重跑失败</button>
+          <button type="button" class="primary" id="btnPush5020">📤 推到 5020</button>
+          <button type="button" class="good" id="btnPush5020Recharge">💎 5020半价开Plus</button>
+          <button type="button" class="primary" id="btnPush5015">📱 送5015接码</button>
+          <button type="button" id="btnSync5015">🔄 同步接码</button>
+          <button type="button" id="btnOpenExport">📤 导出 / 复制</button>
+          <button type="button" id="btnReset">恢复待加工</button>
+          <button type="button" class="danger" id="btnDelete">删除选中</button>
+          <input type="text" id="searchInput" class="search-box" style="width:auto" placeholder="搜索邮箱 / 套餐 / 状态…">
+        </div>
+
+        <div class="prog-wrap" id="progWrap" hidden>
+          <div class="prog-track"><div class="prog-fill" id="progFill"></div></div>
+          <div class="prog-meta"><span id="progText">运行中…</span><span id="progStat">0 / 0</span></div>
+        </div>
+      </div>
+
+      <div class="card" style="padding:0;overflow:hidden">
+        <div class="table-wrap" style="border:0;border-radius:0">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:36px"><input type="checkbox" id="chkAll"></th>
+                <th>当前邮箱 / 资产标签</th>
+                <th>目标新邮箱</th>
+                <th>状态 / 流水线进度</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="accTbody">
+              <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:32px">尚未导入账号，点击上方「＋ 导入账号」开始流水线</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
-    <section class="card settings">
-      <label class="field">并发<input id="concurrency" type="number" min="1" max="32" value="1"></label>
-      <label class="field">OTP 等待(秒)<input id="otpTimeout" type="number" min="10" max="600" value="180"></label>
-      <label class="field">轮询间隔(秒)<input id="pollInterval" type="number" min="1" max="60" value="3"></label>
-      <label class="field">请求超时(秒)<input id="requestTimeout" type="number" min="5" max="180" value="45"></label>
-      <div class="actions"><button id="start">开始执行</button><button id="clear" class="secondary">清空状态</button></div>
+    <!-- TAB 2: TARGET MAILBOX POOLS -->
+    <section id="panel-pools" hidden style="display:grid;gap:14px">
+      <div class="two-col">
+        <details class="card pool-collapse">
+          <summary>
+            <div style="display:flex;align-items:center;gap:10px">
+              <h3 style="margin:0;font-size:15px">📘 微软 Outlook 邮箱池</h3>
+              <span class="b blue" id="poolOutlookBadge">可用 0 / 总 0</span>
+            </div>
+            <span class="toggle-hint"></span>
+          </summary>
+          <div class="pool-collapse-body">
+            <p style="margin:0 0 8px;color:var(--muted);font-size:12px">粘贴四段式卡密：<code>邮箱----密码----client_id----refresh_token</code>（自动忽略说明行）</p>
+            <textarea id="impPoolOutlook" style="min-height:130px" placeholder="xxx@outlook.com----密码----client_id----refresh_token"></textarea>
+            <div style="display:flex;gap:8px;margin-top:10px;justify-content:flex-end">
+              <button type="button" class="primary" id="btnImpOutlook">倒入微软池</button>
+            </div>
+          </div>
+        </details>
+        <details class="card pool-collapse">
+          <summary>
+            <div style="display:flex;align-items:center;gap:10px">
+              <h3 style="margin:0;font-size:15px">☁️ iCloud 邮箱池</h3>
+              <span class="b good" id="poolIcloudBadge">可用 0 / 总 0</span>
+            </div>
+            <span class="toggle-hint"></span>
+          </summary>
+          <div class="pool-collapse-body">
+            <p style="margin:0 0 8px;color:var(--muted);font-size:12px">粘贴取码链接卡密：<code>邮箱----https://icloud.mida.vip/messages/...</code>（自动转 JSON）</p>
+            <textarea id="impPoolIcloud" style="min-height:130px" placeholder="xxx@icloud.com----https://icloud.mida.vip/messages/..."></textarea>
+            <div style="display:flex;gap:8px;margin-top:10px;justify-content:flex-end">
+              <button type="button" class="good" id="btnImpIcloud">倒入 iCloud 池</button>
+            </div>
+          </div>
+        </details>
+      </div>
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+          <div class="pills" style="margin:0">
+            <button type="button" class="pill-btn active" data-pool-tab="">全部邮箱池</button>
+            <button type="button" class="pill-btn" data-pool-tab="outlook">仅微软 Outlook</button>
+            <button type="button" class="pill-btn" data-pool-tab="icloud">仅 iCloud</button>
+          </div>
+          <div class="pills" style="margin:0">
+            <button type="button" class="pill-btn active" data-pool-status="all">全部状态</button>
+            <button type="button" class="pill-btn" data-pool-status="available">可用</button>
+            <button type="button" class="pill-btn" data-pool-status="used">已用完</button>
+            <button type="button" class="pill-btn" data-pool-status="invalid">失效</button>
+            <button type="button" class="pill-btn" data-pool-status="conflict">冲突</button>
+          </div>
+        </div>
+        <div class="toolbar" style="margin-bottom:12px">
+          <button type="button" class="good" id="btnProbeTargets">⚡ 一键批量测活</button>
+          <button type="button" class="primary" id="btnExportTargets">📤 导出可用邮箱</button>
+          <button type="button" id="btnResetTargets">♻ 恢复可用</button>
+          <button type="button" class="warn" id="btnClearUsedTargets">🧹 清理已用/失效/冲突</button>
+          <button type="button" class="danger" id="btnDeleteTargets">删除选中</button>
+          <input type="text" id="poolSearchInput" class="search-box" placeholder="搜索邮箱 / 关联账号…">
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:36px"><input type="checkbox" id="chkAllTargets"></th>
+                <th>所属池</th>
+                <th>新邮箱地址 / 测活与到期</th>
+                <th>关联 GPT 账号</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="poolTbody"><tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">暂无新邮箱库存</td></tr></tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
-    <section class="statusbar">
-      <div class="pill"><small>服务</small><strong id="service">检查中</strong></div>
-      <div class="pill"><small>任务</small><strong id="state">待开始</strong></div>
-      <div class="pill"><small>进度</small><strong id="progress">0/0</strong></div>
-      <div class="pill"><small>成功 / 失败</small><strong id="counts">0 / 0</strong></div>
-    </section>
+    <!-- TAB 3: SETTINGS & PROXIES -->
+    <section id="panel-settings" hidden style="display:grid;gap:14px">
+      <!-- Card 1: Base & Proxy Pool -->
+      <div class="card">
+        <div class="cfg-head">
+          <h3>基础与代理池配置</h3>
+          <span class="chip"><span class="dot" id="proxyHealthDot"></span><span id="proxyHealthBadge">代理池 0 条</span></span>
+        </div>
+        <div class="cfg-grid">
+          <label class="cfg-field">协议模拟地区
+            <select id="cfgLocale">
+              <option value="en-US">默认 (美国 en-US)</option>
+              <option value="en-GB">英国 (en-GB)</option>
+              <option value="ja-JP">日本 (ja-JP)</option>
+              <option value="zh-CN">中文 (zh-CN)</option>
+            </select>
+          </label>
+          <label class="cfg-field">最大并发数<input type="number" id="cfgConc" min="1" max="20" value="3"></label>
+          <label class="cfg-field">默认失败重试次数<input type="number" id="cfgRetry" min="0" max="5" value="2"></label>
+          <label class="cfg-field">单次超时 (秒)<input type="number" id="cfgTimeout" min="10" max="180" value="45"></label>
+          <label class="cfg-field">OTP 等待 (秒)<input type="number" id="cfgOtp" min="30" max="600" value="180"></label>
+          <label class="cfg-field">自定义 User Agent (选填)<input type="text" id="cfgUA" placeholder="留空使用内置 Chrome 131"></label>
+        </div>
+        <div class="cfg-grid-2">
+          <label class="cfg-field">Sentinel SDK 版本 (sv)<input type="text" id="cfgSentinelSv" placeholder="20260219f9f6"></label>
+          <label class="cfg-field">Sentinel PoW 最大尝试次数<input type="number" id="cfgMaxPow" min="50000" max="5000000" step="50000" value="500000"></label>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:16px;margin-bottom:12px">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#cbd5e1"><input type="checkbox" id="cfgClearChats" checked> 换 2FA 时自动清空历史对话</label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#cbd5e1"><input type="checkbox" id="cfgLogoutAll" checked> 换 2FA 时全登出踢原号商设备</label>
+        </div>
+        <label class="cfg-field" style="margin-bottom:10px">代理池（每行一个，如 <code>http://127.0.0.1:31100</code>）
+          <textarea id="cfgProxyPool" style="min-height:125px" spellcheck="false"></textarea>
+        </label>
+        <div id="proxyProbeResult" class="proxy-grid"></div>
+        <div class="toolbar" style="margin-top:12px">
+          <button type="button" class="primary" id="btnSaveSettings">保存配置</button>
+          <button type="button" class="good" id="btnProbeProxies">⚡ 探活测速（检测健康节点）</button>
+          <a href="/api/wb/backup/db" style="margin-left:auto;text-decoration:none"><button type="button">💾 下载数据库备份 (.db)</button></a>
+        </div>
+      </div>
 
-    <section class="card result"><div class="result-head"><h2>结果</h2><div class="export-actions"><button id="exportCsv" class="secondary" disabled>导出 CSV</button><button id="exportJson" class="secondary" disabled>导出 JSON</button><button id="credentialCsv" class="secondary" disabled>完整 CSV（含 access_token）</button><button id="credentialJson" class="secondary" disabled>完整 JSON（含 access_token）</button></div></div><p id="credentialState" class="credential-state">登录完成后自动刷新 access_token</p><div class="credential-tools"><label class="field">导出内容<select id="credentialKind" disabled><option id="credentialKindToken" value="access_token">只要 access_token</option><option id="credentialKindNew" value="new_credentials">只要新账号凭证</option></select></label><span id="credentialToolNote" class="tool-note">任务完成后选择内容，再复制或下载 TXT</span><button id="copyCredential" class="secondary" disabled>直接复制</button><button id="downloadCredentialTxt" disabled>下载 TXT</button></div><div class="table-wrap"><table class="table"><thead><tr><th>源账号</th><th>目标邮箱</th><th>登录</th><th>换绑</th><th>原因</th><th>耗时</th></tr></thead><tbody id="rows"><tr><td colspan="6" style="color:#8190a2">等待任务</td></tr></tbody></table></div></section>
-    <section class="card result"><h2>状态日志</h2><pre id="logs">等待任务</pre></section>
-    <p class="footer" id="message">后端地址：127.0.0.1:9876</p>
+      <!-- Card 2: Linked Services (5020 & 5015) -->
+      <div class="card">
+        <div class="cfg-head">
+          <div>
+            <h3>联动工作台配置（5020 查号开 Plus / 5015 接码机）</h3>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px">打通「换绑完成 → 自动推送到 5020 查号开 Plus / 推送到 5015 自动接码」全链路闭环。推送时自动携带最新邮箱、密码、新 2FA 密钥与 Session。</div>
+          </div>
+          <span class="chip" id="linkStatusBadge">联动就绪</span>
+        </div>
+        <div class="two-col">
+          <div class="cfg-box">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <strong style="font-size:13.5px;color:#93c5fd">5020（ChatGPT Session Fetcher）</strong>
+              <button type="button" id="btnTest5020" style="padding:4px 10px;font-size:11.5px">测试连接</button>
+            </div>
+            <label class="cfg-field">5020 服务地址（同机填 http://127.0.0.1:5020）<input type="text" id="cfg5020Url" placeholder="http://127.0.0.1:5020"></label>
+            <label class="cfg-field">5020 管理密码<input type="password" id="cfg5020Pw" placeholder="留空自动读取同机 .env 或保持不变"></label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#cbd5e1"><input type="checkbox" id="cfgAuto5020"> 换绑成品后自动推送到 5020</label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#4ade80"><input type="checkbox" id="cfgAutoRecharge5020"> 推送 5020 时自动启动半价开 Plus（使用 5020 CDK 池）</label>
+          </div>
+          <div class="cfg-box">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <strong style="font-size:13.5px;color:#4ade80">5015（Codex Auto SMS Receiver）</strong>
+              <button type="button" id="btnTest5015" style="padding:4px 10px;font-size:11.5px">测试连接</button>
+            </div>
+            <label class="cfg-field">5015 接码机地址（同机填 http://127.0.0.1:5015）<input type="text" id="cfg5015Url" placeholder="http://127.0.0.1:5015"></label>
+            <label class="cfg-field">5015 管理密码<input type="password" id="cfg5015Pw" placeholder="留空自动读取同机 .env 或保持不变"></label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#cbd5e1"><input type="checkbox" id="cfgAuto5015"> 换绑成品后自动推送到 5015 接码队列</label>
+          </div>
+        </div>
+        <div class="toolbar" style="margin-top:12px">
+          <button type="button" class="primary" id="btnSaveLinkSettings">保存联动配置</button>
+        </div>
+      </div>
+
+      <!-- Card 3: Built-in Two-Hop Proxy Chain -->
+      <div class="card">
+        <div class="cfg-head">
+          <div>
+            <h3>内置单进程二跳链式代理</h3>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px">适用于国内服务器经由本地 Clash/Mihomo 第一跳中转海外住宅代理，单进程多线程异步转发，带 60s 坏节点自动冷却。</div>
+          </div>
+          <span class="chip"><span class="dot" id="chainDot"></span><span id="chainStatusBadge">未启用</span></span>
+        </div>
+        <div class="cfg-grid-2">
+          <label class="cfg-field">第一跳代理（逗号或换行分隔，支持多节点自动容错）<input type="text" id="chainFirstHop" placeholder="http://127.0.0.1:7897"></label>
+          <label class="cfg-field">本地监听起始端口（避开 5020 的 31100，建议 31300）<input type="number" id="chainBasePort" min="1024" max="65000" value="31300"></label>
+        </div>
+        <label class="cfg-field" style="margin-bottom:10px">第二跳上游住宅代理（每行一条，如 <code>http://user:pass@host:port</code>）
+          <textarea id="chainUpstreams" style="min-height:110px" spellcheck="false" placeholder="http://user:pass@proxy.example.com:1000"></textarea>
+        </label>
+        <div id="chainActiveInfo" style="font-size:12px;color:#86efac;margin-bottom:10px" hidden></div>
+        <div class="toolbar">
+          <button type="button" class="primary" id="btnStartChain">启动并写入代理池</button>
+          <button type="button" class="danger" id="btnStopChain">停止链式代理</button>
+        </div>
+      </div>
+    </section>
   </main>
+
+  <!-- IMPORT DIALOG -->
+  <dialog id="dlgImport">
+    <div class="dlg-head"><h3>导入账号与目标新邮箱</h3><button type="button" onclick="dlgImport.close()">✕</button></div>
+    <div class="dlg-body">
+      <div class="two-col">
+        <div>
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:12px"><b>① 源账号（必填）</b><span id="impSrcCnt" style="color:#93c5fd">0 行</span></div>
+          <textarea id="impSrc" placeholder="原邮箱----密码----BASE32_TOTP_SECRET"></textarea>
+        </div>
+        <div>
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:12px"><b>② 目标新邮箱（可选，按行配对）</b><span id="impTgtCnt" style="color:#4ade80">0 行</span></div>
+          <textarea id="impTgt" placeholder="新邮箱----HTTP(S)取码地址&#10;(留空也可直接导入，用于仅换2FA或仅拿Session)"></textarea>
+        </div>
+      </div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" onclick="dlgImport.close()">取消</button>
+      <button type="button" class="primary" id="btnDoImport">确认导入</button>
+    </div>
+  </dialog>
+
+  <!-- MATERIAL / 2FA / LOGS DIALOG -->
+  <dialog id="dlgMaterial">
+    <div class="dlg-head"><h3 id="matTitle">账号素材 / 2FA / 日志</h3><button type="button" onclick="dlgMaterial.close()">✕</button></div>
+    <div class="dlg-body">
+      <div class="totp-box">
+        <div>
+          <div style="font-size:11px;color:var(--muted)">当前有效 2FA 动态码（点击复制）</div>
+          <div class="totp-code" id="matTotpCode">------</div>
+        </div>
+        <div style="text-align:right;font-size:12px;color:#93c5fd">剩余 <b id="matTotpRem">30</b>s</div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button type="button" class="primary" id="btnCopyCred">复制 新邮箱----密码----2FA</button>
+        <button type="button" id="btnCopyFull">复制 含取码URL</button>
+        <button type="button" class="good" id="btnCopySessFromMat">复制 完整 Session JSON</button>
+        <button type="button" id="btnCopyAT">复制 access_token</button>
+      </div>
+      <div id="matMeta" style="font-size:12px;color:var(--muted);display:grid;gap:4px"></div>
+      <div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:4px">实时运行日志</div>
+        <pre class="log-box" id="matLogs">暂无日志</pre>
+      </div>
+    </div>
+    <div class="dlg-foot"><button type="button" onclick="dlgMaterial.close()">关闭</button></div>
+  </dialog>
+
+  <!-- SESSION DIALOG -->
+  <dialog id="dlgSession">
+    <div class="dlg-head"><h3 id="sessTitle">Web Session 凭证</h3><button type="button" onclick="dlgSession.close()">✕</button></div>
+    <div class="dlg-body">
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button type="button" class="primary" id="btnCopySessJson">一键复制完整 Session JSON（给上号器用）</button>
+        <button type="button" id="btnCopySessTok">仅复制 sessionToken</button>
+        <button type="button" id="btnCopySessAT">仅复制 accessToken</button>
+      </div>
+      <textarea id="sessJsonArea" readonly style="min-height:260px"></textarea>
+    </div>
+    <div class="dlg-foot"><button type="button" onclick="dlgSession.close()">关闭</button></div>
+  </dialog>
+
+  <!-- EXPORT DIALOG -->
+  <dialog id="dlgExport">
+    <div class="dlg-head"><h3>批量导出 / 防重出货</h3><button type="button" onclick="dlgExport.close()">✕</button></div>
+    <div class="dlg-body">
+      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
+        <label style="display:grid;gap:4px;font-size:12px;color:var(--muted)">导出格式
+          <select id="expFmt">
+            <option value="credentials">新邮箱----密码----新2FA（推荐）</option>
+            <option value="full_with_url">新邮箱----密码----新2FA----取码URL</option>
+            <option value="session_json">完整 Web Session JSON（每行一条）</option>
+            <option value="session_token">仅 sessionToken（每行一条）</option>
+            <option value="access_token">仅 accessToken（每行一条）</option>
+          </select>
+        </label>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="expOnlyUnexp"> 仅导出未导出账号</label>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="expMark" checked> 导出后自动标记「已导出」</label>
+      </div>
+      <textarea id="expPreview" readonly placeholder="点击下方「生成并复制」预览…"></textarea>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" id="btnGenExport" class="primary">生成并复制</button>
+      <button type="button" id="btnDlExport" class="good">下载 TXT</button>
+      <button type="button" onclick="dlgExport.close()">关闭</button>
+    </div>
+  </dialog>
+
+  <!-- INBOX DIALOG -->
+  <dialog id="dlgInbox">
+    <div class="dlg-head"><h3 id="inboxTitle">📬 站内收件箱</h3><button type="button" onclick="dlgInbox.close()">✕</button></div>
+    <div class="dlg-body">
+      <div class="totp-box" id="inboxCodeBanner" hidden>
+        <div>
+          <div style="font-size:11px;color:var(--muted)">最新提取的 6 位验证码（点击复制）</div>
+          <div class="totp-code" id="inboxLatestCode">------</div>
+        </div>
+        <button type="button" class="good" id="btnCopyInboxCode">复制验证码</button>
+      </div>
+      <div id="inboxList" style="display:grid;gap:10px"></div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="primary" id="btnRefreshInbox">🔄 刷新收件箱</button>
+      <button type="button" onclick="dlgInbox.close()">关闭</button>
+    </div>
+  </dialog>
+
+  <div id="toast"></div>
+
   <script>
-    const $ = (id) => document.getElementById(id)
-    let runId = '', timer = null, pollToken = 0, pollStartedAt = 0, latestSnapshot = null, credentialRows = Object.create(null), credentialText = Object.create(null), credentialSourceMap = null, exportBusy = false
-    const terminal = new Set(['done','completed','failed','partial','cancelled'])
-    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
-    const mask = (v) => { const s=String(v||''); if(!s.includes('@')) return '<EMAIL>'; const [l,d]=s.split('@'); return `${(l||'').slice(0,1)}***${l.length>1?l.slice(-1):''}@${d}` }
-    const statusText = (v) => ({queued:'排队',running:'执行中',ok:'完成',success:'完成',changed:'已换绑',failed:'失败',exception:'异常',otp_timeout:'验证码超时',email_already_linked:'邮箱已占用',blocked_by_login:'登录阻断',not_eligible:'不符合条件',eligibility_http_error:'资格检查失败',mfa_http_error:'二次验证请求失败',begin_http_error:'开始换绑请求失败',begin_rejected:'开始换绑被拒',verify_rejected:'换绑验证被拒',verify_http_error:'换绑验证请求失败',reauth_failed:'重新登录失败',missing_session:'缺少登录会话'}[String(v||'').toLowerCase()] || String(v||'待处理'))
-    const tag = (v) => { const s=String(v||'queued').toLowerCase(); const cls=['ok','success','changed'].includes(s)?'ok':['failed','exception','otp_timeout','email_already_linked','blocked_by_login','not_eligible','eligibility_http_error','mfa_http_error','begin_http_error','begin_rejected','verify_rejected','verify_http_error','reauth_failed','missing_session'].includes(s)?'bad':['running'].includes(s)?'run':''; return `<span class="tag ${cls}">${esc(statusText(s))}</span>` }
-    function changeFailureReason(change){
-      const response=change?.result?.response
-      if(!response||typeof response!=='object'||Array.isArray(response)) return ''
-      const rawStatus=String(response.status??'').trim()
-      const httpStatus=/^\d{3}$/.test(rawStatus)?rawStatus:''
-      const detail=response.detail
-      let rawReason=''
-      if(detail&&typeof detail==='object'&&!Array.isArray(detail)){
-        if(typeof detail.message==='string') rawReason=detail.message
-        else if(typeof detail.reason==='string') rawReason=detail.reason
-      }else if(typeof detail==='string') rawReason=detail
-      if(!rawReason&&typeof response.message==='string') rawReason=response.message
-      if(!rawReason&&typeof response.reason==='string') rawReason=response.reason
-      const reason=rawReason.replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,500)
-      return [httpStatus?`HTTP ${httpStatus}`:'',reason].filter(Boolean).join(' · ')
+    const $ = id => document.getElementById(id);
+    let currentFilter = 'all', selectedIds = new Set(), accountsCache = [], activeMaterial = null, pollTimer = null;
+
+    function toast(msg){
+      const t = $('toast'); t.textContent = msg; t.style.display = 'block';
+      clearTimeout(t._tm); t._tm = setTimeout(()=> t.style.display = 'none', 2600);
     }
-    function validateInput(){
-      const left=$('loginText').value.split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'))
-      const right=$('changeText').value.split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'))
-      if(!left.length||!right.length){alert('请填写登录和换绑内容');return false}
-      if(left.length!==right.length){alert(`两侧行数需要一致：${left.length} / ${right.length}`);return false}
-      return true
+    const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    async function api(url, opts={}){
+      const r = await fetch(url, {headers:{'Content-Type':'application/json'}, ...opts});
+      if(r.status === 401){ location.href = '/login'; throw new Error('请先登录'); }
+      const d = await r.json();
+      if(!r.ok || d.ok === false) throw new Error(d.detail || d.error || ('HTTP ' + r.status));
+      return d;
     }
-    function clearTimer(){if(timer){clearTimeout(timer);timer=null}pollToken++}
-    function setExportButtons(enabled){$('exportCsv').disabled=!enabled||exportBusy;$('exportJson').disabled=!enabled||exportBusy}
-    function numericCount(...values){for(const value of values){const number=Number(value);if(Number.isFinite(number)&&number>=0)return number}return 0}
-    function setCredentialModeAvailability(meta){
-      const hasTokenCount=meta&&('access_token_count' in meta||'count' in meta); const hasNewCount=meta&&('new_account_count' in meta)
-      const tokenCount=numericCount(meta?.access_token_count,meta?.count); const newCount=numericCount(meta?.new_account_count)
-      $('credentialKindToken').disabled=Boolean(hasTokenCount&&tokenCount<=0); $('credentialKindNew').disabled=Boolean(hasNewCount&&newCount<=0)
-      if($('credentialKind').value==='access_token'&&$('credentialKindToken').disabled) $('credentialKind').value='new_credentials'
-      if($('credentialKind').value==='new_credentials'&&$('credentialKindNew').disabled) $('credentialKind').value='access_token'
+
+    document.querySelectorAll('.tab').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const tab = btn.dataset.tab;
+        $('panel-pipeline').hidden = tab !== 'pipeline';
+        $('panel-pools').hidden = tab !== 'pools';
+        $('panel-settings').hidden = tab !== 'settings';
+        if(tab === 'pools') loadPools();
+        if(tab === 'settings') loadSettings();
+      };
+    });
+
+    function setFilter(f){
+      currentFilter = f;
+      document.querySelectorAll('[data-filter]').forEach(el => {
+        el.classList.toggle('active', el.dataset.filter === f);
+      });
+      loadAccounts();
     }
-    function setTextCredentialButtons(enabled){const active=Boolean(enabled)&&!exportBusy;$('credentialKind').disabled=!active;$('copyCredential').disabled=!active;$('downloadCredentialTxt').disabled=!active;updateCredentialToolNote()}
-    function setCredentialButtons(enabled){const meta=latestSnapshot?.credential_export||{};const tokenCount=numericCount(meta.access_token_count,meta.count);const newCount=numericCount(meta.new_account_count);const hasToken=Boolean(enabled&&tokenCount>0);const hasAny=Boolean(enabled&&(tokenCount>0||newCount>0));$('credentialCsv').disabled=!hasToken||exportBusy;$('credentialJson').disabled=!hasToken||exportBusy;setTextCredentialButtons(hasAny)}
-    function updateCredentialToolNote(){const kind=$('credentialKind').value; $('credentialToolNote').textContent=kind==='new_credentials'?'每行：新邮箱----密码----TOTP（沿用登录账号凭证）':'每行一个 access_token'}
-    function parseLoginCredentialMap(){
-      const map=new Map()
-      for(const raw of $('loginText').value.split(/\r?\n/)){
-        const line=raw.trim(); if(!line||line.startsWith('#')) continue
-        const first=line.indexOf('----'); if(first<=0) continue
-        const last=line.lastIndexOf('----')
-        const email=line.slice(0,first).trim().toLowerCase()
-        const password=(last>first?line.slice(first+4,last):line.slice(first+4)).trim()
-        const totp=(last>first?line.slice(last+4):'').trim()
-        if(email) map.set(email,{password,totp})
+    document.querySelectorAll('[data-filter]').forEach(el => el.onclick = () => setFilter(el.dataset.filter));
+    $('searchInput').oninput = () => loadAccounts();
+
+    async function loadOverview(){
+      const d = await api('/api/wb/overview');
+      const c = d.counts, p = d.pipeline;
+      $('cntPending').textContent = c.pending;
+      $('cntEmail').textContent = c.email_done;
+      $('cntTotp').textContent = c.totp_done;
+      $('cntSess').textContent = c.session_done;
+      $('cntFinished').textContent = c.finished;
+      $('cntUnexp').textContent = c.unexported_finished;
+      $('cntFailed').textContent = c.failed;
+      $('cntTotal').textContent = c.total;
+      if($('cntPromo')) $('cntPromo').textContent = c.promo_hit || 0;
+      $('topDot').className = 'dot ' + (p.running ? 'run' : '');
+      $('topStatus').textContent = p.running ? `流水线运行中 ${p.done}/${p.total}` : `就绪 · 代理 ${d.proxy_count} 条`;
+      $('btnStop').hidden = !p.running;
+      $('progWrap').hidden = !p.running && p.total === 0;
+      if(p.total > 0){
+        const pct = Math.round((p.done / p.total) * 100);
+        $('progFill').style.width = pct + '%';
+        $('progText').textContent = p.running ? `正在运行 [${p.mode}]…` : `最近批次完成 [${p.mode}]`;
+        $('progStat').textContent = `完成 ${p.done}/${p.total} · 成功 ${p.ok} · 失败 ${p.fail}`;
       }
-      return map
-    }
-    function pickCredentialEmail(item){return String(item?.new_email||item?.replacement_email||item?.target_email||item?.email||'').trim()}
-    function pickCredentialPart(item, keys){for(const key of keys){const value=item?.[key];if(typeof value==='string'&&value.trim())return value.trim()}return ''}
-    function credentialMode(){return $('credentialKind').value==='new_credentials'?'new_account_credentials':'access_token'}
-    function credentialModeLabel(mode){return mode==='new_account_credentials'?'新账号凭证':'access_token'}
-    function normalizeCredentialRows(rawRows, mode){return (Array.isArray(rawRows)?rawRows:[]).filter(item=>item&&typeof item==='object').map(item=>({
-      ...item,
-      source_email:String(item.source_email||'').trim(),
-      replacement_email:pickCredentialEmail(item),
-      access_token:String(item.access_token||'').trim(),
-      credential:String(item.credential||'').replace(/[\r\n]/g,'').trim(),
-    })).filter(item=>mode==='new_account_credentials'?item.credential:item.access_token)}
-    async function loadCredentialRows(mode=credentialMode()){
-      if(Array.isArray(credentialRows[mode])) return credentialRows[mode]
-      if(!runId) throw new Error('没有可导出的任务')
-      const query=`format=json&mode=${encodeURIComponent(mode)}`
-      let response=await fetch(`/api/account-pipeline/runs/${encodeURIComponent(runId)}/access-token-export?${query}`,{cache:'no-store'})
-      let payload=null
-      if(response.ok) payload=await response.json()
-      // Older facades understand the legacy JSON shape but not an explicit
-      // mode. Keep a local derivation fallback for those responses.
-      if((!response.ok||!payload) && mode==='new_account_credentials'){
-        response=await fetch(`/api/account-pipeline/runs/${encodeURIComponent(runId)}/access-token-export?format=json`,{cache:'no-store'})
-        if(response.ok) payload=await response.json()
+      const pools = d.pools || {outlook:{available:0,total:0}, icloud:{available:0,total:0}};
+      const oAv = pools.outlook?.available || 0, iAv = pools.icloud?.available || 0;
+      const sel = $('targetPoolSelect');
+      if(sel && sel.options.length >= 3){
+        sel.options[0].textContent = `换绑池：微软 Outlook (${oAv} 可用)`;
+        sel.options[1].textContent = `换绑池：iCloud (${iAv} 可用)`;
+        sel.options[2].textContent = `换绑池：自动混用 (${oAv + iAv} 可用)`;
       }
-      if(!response.ok||!payload) throw new Error(`读取${credentialModeLabel(mode)}失败`)
-      credentialRows[mode]=normalizeCredentialRows(payload.results,mode)
-      if(!credentialRows[mode].length && mode==='new_account_credentials') credentialRows[mode]=normalizeCredentialRows(payload.results,'access_token')
-      if(!credentialRows[mode].length) throw new Error(`任务完成但没有可导出的${credentialModeLabel(mode)}`)
-      return credentialRows[mode]
+      if($('poolOutlookBadge')) $('poolOutlookBadge').textContent = `可用 ${oAv} / 总 ${pools.outlook?.total || 0}`;
+      if($('poolIcloudBadge')) $('poolIcloudBadge').textContent = `可用 ${iAv} / 总 ${pools.icloud?.total || 0}`;
+      return p.running;
     }
-    function credentialLines(rows, mode){
-      if(mode==='access_token') return rows.map(item=>item.access_token).filter(Boolean)
-      const loginMap=credentialSourceMap||parseLoginCredentialMap(); const lines=[]
-      for(const item of rows){
-        const explicit=pickCredentialPart(item,['credential','new_credentials','new_credential','credential_line'])
-        if(explicit){lines.push(explicit);continue}
-        const source=loginMap.get(item.source_email.toLowerCase())||{}
-        const nested=item.credentials&&typeof item.credentials==='object'?item.credentials:{}
-        const email=item.replacement_email||pickCredentialPart(nested,['email','new_email'])
-        if(!email) continue
-        const password=pickCredentialPart(item,['new_password','password','source_password'])||pickCredentialPart(nested,['password','new_password'])||source.password||''
-        const totp=pickCredentialPart(item,['new_totp_secret','totp_secret','source_totp_secret','totp'])||pickCredentialPart(nested,['totp_secret','totp'])||source.totp||''
-        lines.push(`${email}----${password}----${totp}`)
+
+    async function loadAccounts(){
+      const q = encodeURIComponent($('searchInput').value.trim());
+      const d = await api(`/api/wb/accounts?filter=${encodeURIComponent(currentFilter)}&q=${q}`);
+      accountsCache = d.accounts || [];
+      const tb = $('accTbody');
+      if(!accountsCache.length){
+        tb.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:32px">当前筛选下暂无账号</td></tr>';
+        return;
       }
-      return lines
+      tb.innerHTML = accountsCache.map(a => {
+        const chk = selectedIds.has(a.id) ? 'checked' : '';
+        const stCls = a.status === 'success' ? 'good' : (a.status === 'failed' ? 'bad' : (a.status === 'running' ? 'warn' : ''));
+        const origNote = (a.source_email && a.source_email !== a.current_email) ? `<div class="email-sub">原邮箱: ${esc(a.source_email)}</div>` : '';
+        return `<tr>
+          <td><input type="checkbox" class="row-chk" data-id="${esc(a.id)}" ${chk}></td>
+          <td>
+            <div class="email-main">${esc(a.current_email)}</div>
+            ${origNote}
+            <div class="badges">
+              <span class="b ${a.email_rebound?'good':''}">${a.email_rebound?'已换绑邮箱':'未换绑'}</span>
+              <span class="b ${a.totp_rebound?'good':''}">${a.totp_rebound?'已换2FA':'原2FA'}</span>
+              <span class="b ${a.has_session?'blue':''}">${a.has_session?'Session就绪':'无Session'}</span>
+              ${a.plan_type?`<span class="b purple">${esc(a.plan_type.toUpperCase())}</span>`:''}
+              ${(a.promos && a.promos.length) ? a.promos.map(p => `<span class="b warn" title="活动ID: ${esc(p.campaign_id||'-')}">🎁 ${esc(p.label)}</span>`).join('') : (a.promo_checked_at ? `<span class="b">无优惠</span>` : '')}
+              ${a.exported_at?`<span class="b warn">已导出×${a.export_count||1}</span>`:''}
+              ${a.pushed_5020_at?`<span class="b blue">已推5020</span>`:''}
+              ${a.pushed_5015_at?`<span class="b good">已推5015</span>`:''}
+              ${a.sms_status?`<span class="b purple">📱 ${esc(a.sms_status)}</span>`:''}
+            </div>
+            ${a.note?`<div class="note-tag">📝 ${esc(a.note)}</div>`:''}
+          </td>
+          <td style="font-size:12px;color:${a.has_target?'#cbd5e1':'#64748b'}">${a.target_email ? esc(a.target_email) : '未配对'}</td>
+          <td>
+            <span class="b ${stCls}">${esc(a.stage || a.status)}</span>
+            ${a.message ? `<div class="email-sub" style="max-width:300px;word-break:break-word">${esc(a.message)}</div>` : ''}
+          </td>
+          <td>
+            <div class="row-actions">
+              <button type="button" class="good" onclick="runIds(['${esc(a.id)}'],'full')">🚀全流水线</button>
+              <button type="button" onclick="runIds(['${esc(a.id)}'],'email_only')">✉换邮箱</button>
+              <button type="button" class="warn" onclick="runIds(['${esc(a.id)}'],'totp_only')">🔐换2FA</button>
+              <button type="button" onclick="runIds(['${esc(a.id)}'],'session_only')">🔑拿Session</button>
+              <button type="button" onclick="openMaterial('${esc(a.id)}')">素材/2FA/日志</button>
+              ${a.has_session?`<button type="button" class="primary" onclick="openSession('${esc(a.id)}')">Session</button><button type="button" onclick="refreshSess1s('${esc(a.id)}')">⚡1s刷</button><button type="button" class="warn" onclick="probePromos(['${esc(a.id)}'])">🎁查优惠</button>`:''}
+              <button type="button" class="good" onclick="pushIds(['${esc(a.id)}'],'5020',{auto_recharge:true})">💎半价开Plus</button>
+              <button type="button" class="primary" onclick="pushIds(['${esc(a.id)}'],'5015',{auto_submit:true})">📱送5015接码</button>
+              <button type="button" onclick="editNote('${esc(a.id)}')">📝备注</button>
+              <button type="button" class="danger" onclick="deleteOne('${esc(a.id)}','${esc(a.current_email)}')">删除</button>
+            </div>
+          </td>
+        </tr>`;
+      }).join('');
+      tb.querySelectorAll('.row-chk').forEach(el => {
+        el.onchange = () => { el.checked ? selectedIds.add(el.dataset.id) : selectedIds.delete(el.dataset.id); };
+      });
     }
-    async function buildCredentialText(){
-      const mode=credentialMode()
-      if(typeof credentialText[mode]==='string') return credentialText[mode]
-      let endpointError=''
+
+    $('chkAll').onchange = e => {
+      selectedIds.clear();
+      if(e.target.checked) accountsCache.forEach(a => selectedIds.add(a.id));
+      loadAccounts();
+    };
+
+    async function refreshAll(){
       try{
-        const response=await fetch(`/api/account-pipeline/runs/${encodeURIComponent(runId)}/access-token-export?format=txt&mode=${encodeURIComponent(mode)}`,{cache:'no-store'})
-        if(response.ok){const text=(await response.text()).replace(/[\r\n]+$/,'');if(text.trim()){credentialText[mode]=`${text}\n`;return credentialText[mode]}}
-        else endpointError=`读取${credentialModeLabel(mode)}失败`
-      }catch(error){endpointError=error.message}
+        const running = await loadOverview();
+        await loadAccounts();
+        clearTimeout(pollTimer);
+        pollTimer = setTimeout(refreshAll, running ? 2000 : 8000);
+      }catch(_){}
+    }
+
+    $('btnOpenImport').onclick = () => $('dlgImport').showModal();
+    const updImpCnt = () => {
+      const cnt = s => s.split(/\r?\n/).map(x=>x.trim()).filter(x=>x && !x.startsWith('#')).length;
+      $('impSrcCnt').textContent = cnt($('impSrc').value) + ' 行';
+      $('impTgtCnt').textContent = cnt($('impTgt').value) + ' 行';
+    };
+    $('impSrc').oninput = updImpCnt; $('impTgt').oninput = updImpCnt;
+    $('btnDoImport').onclick = async () => {
       try{
-        const rows=await loadCredentialRows(mode); const lines=credentialLines(rows,mode)
-        if(!lines.length) throw new Error(`没有可导出的${credentialModeLabel(mode)}`)
-        credentialText[mode]=`${lines.join('\n')}\n`; return credentialText[mode]
-      }catch(error){throw new Error(error.message||endpointError||`没有可导出的${credentialModeLabel(mode)}`)}
+        const d = await api('/api/wb/accounts/import', {method:'POST', body:JSON.stringify({source_text:$('impSrc').value, target_text:$('impTgt').value})});
+        toast(`导入成功：新增 ${d.added}，更新 ${d.updated}`);
+        $('impSrc').value = ''; $('impTgt').value = ''; updImpCnt();
+        $('dlgImport').close(); refreshAll();
+      }catch(e){ toast('导入失败：' + e.message); }
+    };
+
+    async function runIds(ids, mode){
+      try{
+        const target_pool = $('targetPoolSelect')?.value || 'auto';
+        await api('/api/wb/pipeline/start', {method:'POST', body:JSON.stringify({account_ids: ids, mode, target_pool})});
+        toast('流水线已启动'); refreshAll();
+      }catch(e){ toast(e.message); }
     }
-    async function copyTextValue(value){
-      if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(value);return}
-      const area=document.createElement('textarea');area.value=value;area.setAttribute('readonly','');area.style.position='fixed';area.style.opacity='0';document.body.appendChild(area);area.select();const ok=document.execCommand('copy');area.remove();if(!ok) throw new Error('浏览器未允许复制，请改用下载 TXT')
+    const selOrAll = () => selectedIds.size ? Array.from(selectedIds) : [];
+    $('btnRunFull').onclick = () => runIds(selOrAll(), 'full');
+    $('btnRunEmail').onclick = () => runIds(selOrAll(), 'email_only');
+    $('btnRunTotp').onclick = () => runIds(selOrAll(), 'totp_only');
+    $('btnRunSession').onclick = () => runIds(selOrAll(), 'session_only');
+    $('btnStop').onclick = async () => { await api('/api/wb/pipeline/stop', {method:'POST'}); toast('已发送停止信号'); refreshAll(); };
+    $('btnRetryFailed').onclick = async () => {
+      const d = await api('/api/wb/accounts?filter=failed');
+      const ids = (d.accounts || []).map(x => x.id);
+      if(!ids.length) return toast('当前没有失败的账号');
+      runIds(ids, 'full');
+    };
+    window.probePromos = async (ids) => {
+      try{
+        toast('正在探查账号全部优惠计划…');
+        const d = await api('/api/wb/accounts/probe-promos', {method:'POST', body:JSON.stringify({account_ids: ids && ids.length ? ids : []})});
+        if(!d.checked && !d.failed) return toast('没有带 Session 的账号可探查，请先拿 Session');
+        const firstErr = (d.items || []).find(x => !x.ok)?.error || '';
+        toast(`探查完成：检测 ${d.checked} 个，命中优惠 ${d.hit} 个${d.failed ? `，失败 ${d.failed} 个${firstErr ? `（${firstErr}）` : ''}` : ''}`);
+        refreshAll();
+      }catch(e){ toast('优惠探查失败：' + e.message); }
+    };
+    $('btnProbePromos').onclick = () => probePromos(selOrAll());
+    window.pushIds = async (ids, service, extra={}) => {
+      if(!ids || !ids.length) return toast('请先勾选要推送的账号');
+      try{
+        toast(extra.auto_recharge ? `正在推送 ${ids.length} 个账号到 5020 并启动半价开 Plus…` : `正在推送 ${ids.length} 个账号到 ${service}…`);
+        const d = await api('/api/wb/accounts/push', {method:'POST', body:JSON.stringify({account_ids: ids, service, ...extra})});
+        toast(d.detail || `已推送 ${d.pushed || ids.length} 个账号到 ${service}`);
+        refreshAll();
+      }catch(e){ toast(`推送 ${service} 失败：` + e.message); }
+    };
+    window.deleteOne = async (id, email) => {
+      if(!confirm(`确认删除账号 ${email || id}？`)) return;
+      try{
+        await api('/api/wb/accounts/delete', {method:'POST', body:JSON.stringify({account_ids: [id]})});
+        selectedIds.delete(id); toast('已删除'); refreshAll();
+      }catch(e){ toast(e.message); }
+    };
+    $('btnPush5020').onclick = () => pushIds(selOrAll(), '5020', {auto_recharge: false});
+    $('btnPush5020Recharge').onclick = () => pushIds(selOrAll(), '5020', {auto_recharge: true});
+    $('btnPush5015').onclick = () => pushIds(selOrAll(), '5015', {auto_submit: true});
+    $('btnSync5015').onclick = async () => {
+      try{
+        toast('正在从 5015 接码机同步状态…');
+        const d = await api('/api/wb/link/sync-5015', {method:'POST'});
+        toast(d.detail || '同步完成'); refreshAll();
+      }catch(e){ toast('同步失败：' + e.message); }
+    };
+    window.refreshSess1s = async (id) => {
+      try{
+        toast('正在 1s 刷新 Session…');
+        const d = await api(`/api/wb/accounts/${encodeURIComponent(id)}/refresh-session`, {method:'POST'});
+        toast(`Session 刷新成功 (${d.plan_type || 'ok'})`);
+        refreshAll();
+      }catch(e){ toast('1s 刷新失败：' + e.message); }
+    };
+    window.editNote = async (id) => {
+      const curNote = (accountsCache.find(x => x.id === id)?.note) || '';
+      const val = prompt('输入账号备注（留空清除）：', curNote);
+      if(val === null) return;
+      try{
+        await api(`/api/wb/accounts/${encodeURIComponent(id)}/note`, {method:'POST', body:JSON.stringify({note: val})});
+        toast('备注已保存'); refreshAll();
+      }catch(e){ toast(e.message); }
+    };
+    $('btnReset').onclick = async () => {
+      const ids = selOrAll(); if(!ids.length) return toast('请先勾选账号');
+      await api('/api/wb/accounts/reset', {method:'POST', body:JSON.stringify({account_ids:ids})});
+      toast('已恢复为待加工'); refreshAll();
+    };
+    $('btnDelete').onclick = async () => {
+      const ids = selOrAll(); if(!ids.length) return toast('请先勾选账号');
+      if(!confirm(`确认删除选中的 ${ids.length} 个账号？`)) return;
+      await api('/api/wb/accounts/delete', {method:'POST', body:JSON.stringify({account_ids:ids})});
+      selectedIds.clear(); toast('已删除'); refreshAll();
+    };
+
+    async function copyText(txt, label){
+      if(!txt) return toast('内容为空');
+      await navigator.clipboard.writeText(txt);
+      toast('已复制 ' + label);
     }
-    async function copyCredential(){
-      if(exportBusy)return; exportBusy=true; setExportButtons(false); setCredentialButtons(true); $('message').textContent='正在准备复制内容'
-      try{const text=await buildCredentialText();await copyTextValue(text);const count=text.trim().split(/\r?\n/).length;$('message').textContent=`已复制 ${count} 行${credentialModeLabel(credentialMode())}`}catch(error){$('message').textContent=error.message}finally{exportBusy=false;setExportButtons(Boolean(runId&&latestSnapshot?.results?.length));setCredentialButtons(Boolean(runId&&latestSnapshot?.credential_export?.ready))}
+    window.openMaterial = async (id) => {
+      try{
+        const d = await api(`/api/wb/accounts/${encodeURIComponent(id)}/material`);
+        activeMaterial = d.account;
+        $('matTitle').textContent = activeMaterial.current_email;
+        $('matTotpCode').textContent = activeMaterial.totp_code || '------';
+        $('matTotpRem').textContent = activeMaterial.totp_remaining || 0;
+        const promoDetail = (activeMaterial.promos && activeMaterial.promos.length)
+          ? activeMaterial.promos.map(p => `${p.label}${p.campaign_id ? ` [${p.campaign_id}]` : ''}`).join('；')
+          : (activeMaterial.promo_checked_at ? (activeMaterial.promo_summary || '无优惠') : '尚未探测');
+        $('matMeta').innerHTML = `
+          <div>当前邮箱：<b>${esc(activeMaterial.current_email)}</b> ${activeMaterial.source_email!==activeMaterial.current_email?`(原: ${esc(activeMaterial.source_email)})`:''}</div>
+          <div>套餐：<b>${esc(activeMaterial.plan_type || '-')}</b> · 优惠计划：<b style="color:#fcd34d">${esc(promoDetail)}</b></div>
+          <div>Session到期：${esc(activeMaterial.session_expires || '-')}</div>
+          ${activeMaterial.target_code_url?`<div>取码链接：<span style="word-break:break-all;color:#93c5fd">${esc(activeMaterial.target_code_url)}</span></div>`:''}
+        `;
+        $('matLogs').textContent = (activeMaterial.logs && activeMaterial.logs.length) ? activeMaterial.logs.join('\n') : '暂无执行日志';
+        $('dlgMaterial').showModal();
+      }catch(e){ toast(e.message); }
+    };
+    $('matTotpCode').onclick = () => copyText(activeMaterial?.totp_code, '2FA 动态码');
+    $('btnCopyCred').onclick = () => copyText(activeMaterial?.credential_line, '账号----密码----2FA');
+    $('btnCopyFull').onclick = () => copyText(activeMaterial?.full_line, '完整素材');
+    $('btnCopySessFromMat').onclick = () => copyText(activeMaterial?.session_json, '完整 Session JSON');
+    $('btnCopyAT').onclick = () => copyText(activeMaterial?.access_token, 'access_token');
+
+    window.openSession = async (id) => {
+      try{
+        const d = await api(`/api/wb/accounts/${encodeURIComponent(id)}/material`);
+        activeMaterial = d.account;
+        $('sessTitle').textContent = `Session · ${activeMaterial.current_email} (${activeMaterial.plan_type || '-'})`;
+        $('sessJsonArea').value = activeMaterial.session_json || '暂无 Session JSON';
+        $('dlgSession').showModal();
+      }catch(e){ toast(e.message); }
+    };
+    $('btnCopySessJson').onclick = () => copyText(activeMaterial?.session_json, '完整 Session JSON');
+    $('btnCopySessTok').onclick = () => copyText(activeMaterial?.session_token, 'sessionToken');
+    $('btnCopySessAT').onclick = () => copyText(activeMaterial?.access_token, 'accessToken');
+
+    $('btnOpenExport').onclick = () => { $('expPreview').value = ''; $('dlgExport').showModal(); };
+    async function doExport(download){
+      try{
+        const d = await api('/api/wb/accounts/export', {method:'POST', body:JSON.stringify({
+          format: $('expFmt').value,
+          account_ids: selOrAll(),
+          only_unexported: $('expOnlyUnexp').checked,
+          mark_exported: $('expMark').checked,
+        })});
+        $('expPreview').value = d.content || '';
+        if(!d.count) return toast('没有符合条件可导出的账号');
+        if(download){
+          const blob = new Blob([d.content], {type:'text/plain;charset=utf-8'});
+          const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+          a.download = `bindflow-${$('expFmt').value}-${d.count}.txt`; a.click();
+          toast(`已下载 ${d.count} 条`);
+        }else{
+          await navigator.clipboard.writeText(d.content);
+          toast(`已导出并复制 ${d.count} 条`);
+        }
+        refreshAll();
+      }catch(e){ toast(e.message); }
     }
-    async function downloadCredentialTxt(){
-      if(exportBusy)return; exportBusy=true; setExportButtons(false); setCredentialButtons(true); $('message').textContent='正在生成 TXT 文件'
-      try{const text=await buildCredentialText();const kind=credentialMode();const blob=new Blob([`\ufeff${text}`],{type:'text/plain;charset=utf-8'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=`email-change-${kind}-${runId}.txt`;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);const count=text.trim().split(/\r?\n/).length;$('message').textContent=`已下载 ${count} 行 TXT`}catch(error){$('message').textContent=error.message}finally{exportBusy=false;setExportButtons(Boolean(runId&&latestSnapshot?.results?.length));setCredentialButtons(Boolean(runId&&latestSnapshot?.credential_export?.ready))}
+    $('btnGenExport').onclick = () => doExport(false);
+    $('btnDlExport').onclick = () => doExport(true);
+
+    async function loadSettings(){
+      const [sd, cd] = await Promise.all([api('/api/wb/settings'), api('/api/wb/proxy-chain')]);
+      const s = sd.settings || {};
+      const pool = s.proxy_pool || [];
+      $('cfgProxyPool').value = pool.join('\n');
+      $('proxyHealthBadge').textContent = `代理池 ${pool.length} 条`;
+      $('cfgLocale').value = s.browser_locale || 'en-US';
+      $('cfgConc').value = s.concurrency ?? 3;
+      $('cfgRetry').value = s.retry_limit ?? 2;
+      $('cfgOtp').value = s.otp_timeout ?? 180;
+      $('cfgTimeout').value = s.request_timeout ?? 45;
+      $('cfgUA').value = s.user_agent || '';
+      $('cfgSentinelSv').value = s.sentinel_sv || '20260219f9f6';
+      $('cfgMaxPow').value = s.max_pow_attempts ?? 500000;
+      $('cfgClearChats').checked = !!s.clear_chats;
+      $('cfgLogoutAll').checked = !!s.logout_all;
+
+      $('cfg5020Url').value = s.link_5020_url || 'http://127.0.0.1:5020';
+      $('cfg5020Pw').value = '';
+      $('cfg5020Pw').placeholder = s.link_5020_password_set ? '已配置（留空保持不变）' : '留空自动读取同机 .env';
+      $('cfgAuto5020').checked = !!s.auto_push_5020;
+      if($('cfgAutoRecharge5020')) $('cfgAutoRecharge5020').checked = !!s.auto_recharge_5020;
+
+      $('cfg5015Url').value = s.link_5015_url || 'http://127.0.0.1:5015';
+      $('cfg5015Pw').value = '';
+      $('cfg5015Pw').placeholder = s.link_5015_password_set ? '已配置（留空保持不变）' : '留空自动读取同机 .env';
+      $('cfgAuto5015').checked = !!s.auto_push_5015;
+
+      renderChainState(cd.chain || {});
+      api('/api/wb/link/status').then(ls => {
+        const l5020 = ls.links?.['5020'] || {}, l5015 = ls.links?.['5015'] || {};
+        $('linkStatusBadge').textContent = `5020 ${l5020.ok ? `✅ CDK ${l5020.cdk_available}/${l5020.cdk_total}` : '❌'} · 5015 ${l5015.ok ? '✅' : '❌'}`;
+      }).catch(()=>{});
     }
-    function render(s){
-      latestSnapshot=s
-      $('state').textContent=statusText(s.state||s.status); $('progress').textContent=`${s.completed||0}/${s.total||0}`; $('counts').textContent=`${s.succeeded||0} / ${s.failed||0}`
-      const rows=s.results||[]; const runState=String(s.state||s.status).toLowerCase(); const firstReason=rows.map(r=>changeFailureReason(r?.stages?.change||{})).find(Boolean); $('message').textContent=terminal.has(runState)&&firstReason?`失败原因：${firstReason}`:(s.message||'任务处理中'); const credentialMeta=s.credential_export||{}; setCredentialModeAvailability(credentialMeta); setExportButtons(Boolean(runId&&rows.length)); setCredentialButtons(Boolean(runId&&credentialMeta.ready)); const tokenCount=numericCount(credentialMeta.access_token_count,credentialMeta.count); const credentialCount=numericCount(credentialMeta.new_account_count); $('credentialState').textContent=credentialMeta.ready?`可导出 ${tokenCount} 条 access_token、${credentialCount} 条新账号凭证`:credentialMeta.requested&&terminal.has(runState)?'任务完成，但没有可导出的凭证':'登录完成后自动刷新 access_token'; $('rows').innerHTML=rows.length?rows.map(r=>{const st=r.stages||{};const l=st.login||{};const c=st.change||{};const reason=changeFailureReason(c);const ms=(Number(l.elapsed_ms||0)+Number(c.elapsed_ms||0));return `<tr><td>${esc(r.source_email||'<EMAIL>')}</td><td>${esc(r.replacement_email||'<EMAIL>')}</td><td>${tag(l.status)}</td><td>${tag(c.result?.status||c.status)}</td><td>${esc(reason||'—')}</td><td>${ms?`${(ms/1000).toFixed(1)}s`:'—'}</td></tr>`}).join(''):'<tr><td colspan="6" style="color:#8190a2">等待任务</td></tr>'
-      const logs=(s.logs||[]).slice(-80).map(x=>{const t=x.timestamp?new Date(x.timestamp).toLocaleTimeString('zh-CN',{hour12:false}):'';return `${t} ${x.stage||''} ${statusText(x.status)} ${typeof x.detail==='string'?x.detail:JSON.stringify(x.detail||'')}`}).join('\n');$('logs').textContent=logs||'等待任务'
+    function renderChainState(c){
+      $('chainFirstHop').value = c.first_hop || '';
+      $('chainBasePort').value = c.base_port || 31300;
+      $('chainUpstreams').value = (c.upstreams || []).join('\n');
+      $('chainDot').className = 'dot ' + (c.running ? '' : 'run');
+      $('chainDot').style.background = c.running ? 'var(--good)' : '#64748b';
+      $('chainStatusBadge').textContent = c.running ? `运行中 · ${c.active_count} 节点` : '未启用';
+      if(c.running && c.local_proxies && c.local_proxies.length){
+        $('chainActiveInfo').hidden = false;
+        $('chainActiveInfo').textContent = `已监听本地端口：${c.local_proxies[0]} ～ ${c.local_proxies[c.local_proxies.length - 1]}（共 ${c.local_proxies.length} 条）`;
+      }else{
+        $('chainActiveInfo').hidden = true;
+      }
     }
-    async function getStatus(){const r=await fetch(`/api/account-pipeline/runs/${encodeURIComponent(runId)}`);if(!r.ok)throw new Error('读取任务状态失败');return r.json()}
-    async function downloadExport(format){if(!runId||!latestSnapshot?.results?.length||exportBusy)return;exportBusy=true;setExportButtons(true);setCredentialButtons(false);$('message').textContent=`正在生成 ${format.toUpperCase()} 文件`;try{const r=await fetch(`/api/account-pipeline/runs/${encodeURIComponent(runId)}/export?format=${encodeURIComponent(format)}`,{cache:'no-store'});if(!r.ok)throw new Error('导出请求失败');const blob=await r.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=`email-change-results-${runId}.${format}`;document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);$('message').textContent=`已导出 ${latestSnapshot.results.length} 条结果` }catch(e){$('message').textContent=e.message}finally{exportBusy=false;setExportButtons(Boolean(runId&&latestSnapshot?.results?.length));setCredentialButtons(Boolean(runId&&latestSnapshot?.credential_export?.ready))}}
-    async function downloadCredentialExport(format){if(!runId||!latestSnapshot?.credential_export?.ready||exportBusy)return;exportBusy=true;setExportButtons(false);setCredentialButtons(true);$('message').textContent=`正在生成完整 ${format.toUpperCase()} 文件`;try{const r=await fetch(`/api/account-pipeline/runs/${encodeURIComponent(runId)}/access-token-export?format=${encodeURIComponent(format)}`,{cache:'no-store'});if(!r.ok)throw new Error('完整凭证导出请求失败');const blob=await r.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=`email-change-credentials-${runId}.${format}`;document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);$('message').textContent=`已导出 ${latestSnapshot.credential_export.count||0} 条完整结果` }catch(e){$('message').textContent=e.message}finally{exportBusy=false;setExportButtons(Boolean(runId&&latestSnapshot?.results?.length));setCredentialButtons(Boolean(runId&&latestSnapshot?.credential_export?.ready))}}
-    $('exportCsv').onclick=()=>downloadExport('csv');$('exportJson').onclick=()=>downloadExport('json');$('credentialCsv').onclick=()=>downloadCredentialExport('csv');$('credentialJson').onclick=()=>downloadCredentialExport('json');$('copyCredential').onclick=copyCredential;$('downloadCredentialTxt').onclick=downloadCredentialTxt;$('credentialKind').onchange=updateCredentialToolNote;updateCredentialToolNote()
-    async function poll(token){try{const maxMs=Math.min(3600000,Math.max(600000,(Number($('otpTimeout').value||180)+Number($('requestTimeout').value||45)+120)*2000));if(Date.now()-pollStartedAt>maxMs){$('state').textContent='轮询超时';$('message').textContent='超过最大轮询时间，请查看服务端日志';$('start').disabled=false;return}const s=await getStatus();if(token!==pollToken)return;render(s);if(terminal.has(String(s.state||s.status).toLowerCase())){$('start').disabled=false;return}const delay=Math.max(500,Number($('pollInterval').value||3)*1000);timer=setTimeout(()=>poll(token),delay)}catch(e){if(token!==pollToken)return;const maxMs=Math.min(3600000,Math.max(600000,(Number($('otpTimeout').value||180)+Number($('requestTimeout').value||45)+120)*2000));if(Date.now()-pollStartedAt>maxMs){$('state').textContent='轮询超时';$('message').textContent='读取状态持续失败，已停止轮询';$('start').disabled=false;return}$('message').textContent=`读取状态失败，${e.message}；正在重试`;timer=setTimeout(()=>poll(token),1000)}}
-    $('start').onclick=async()=>{if(!validateInput())return;clearTimer();runId='';latestSnapshot=null;credentialRows=Object.create(null);credentialText=Object.create(null);credentialSourceMap=parseLoginCredentialMap();setCredentialModeAvailability({});setExportButtons(false);setCredentialButtons(false);$('credentialState').textContent='登录完成后自动刷新 access_token';const token=pollToken;pollStartedAt=Date.now();$('start').disabled=true;$('state').textContent='提交中';try{const body={mode:'execute',stages:['login','change'],login_mailboxes:$('loginText').value,change_mailboxes:$('changeText').value,concurrency:Number($('concurrency').value||1),otp_timeout:Number($('otpTimeout').value||180),poll_interval:Number($('pollInterval').value||3),timeout:Number($('requestTimeout').value||45),access_token_export:true};const r=await fetch('/api/account-pipeline/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await r.json();if(!r.ok||!data.run_id)throw new Error(data.detail||'任务提交失败');runId=data.run_id;await poll(token)}catch(e){if(token!==pollToken)return;credentialSourceMap=null;$('message').textContent=e.message;$('state').textContent='失败';$('start').disabled=false}}
-    $('clear').onclick=()=>{clearTimer();runId='';latestSnapshot=null;credentialRows=Object.create(null);credentialText=Object.create(null);credentialSourceMap=null;setCredentialModeAvailability({});pollStartedAt=0;setExportButtons(false);setCredentialButtons(false);$('credentialState').textContent='登录完成后自动刷新 access_token';$('start').disabled=false;$('state').textContent='待开始';$('progress').textContent='0/0';$('counts').textContent='0 / 0';$('rows').innerHTML='<tr><td colspan="6" style="color:#8190a2">等待任务</td></tr>';$('logs').textContent='等待任务';$('message').textContent='后端地址：127.0.0.1:9876'}
-    fetch('/api/standalone-health').then(r=>r.ok?r.json():Promise.reject()).then(data=>{$('service').textContent=data.backend_ok===false?'上游离线':'在线'}).catch(()=>{$('service').textContent='离线'})
+    $('btnSaveSettings').onclick = async () => {
+      try{
+        await api('/api/wb/settings', {method:'POST', body:JSON.stringify({
+          proxy_pool: $('cfgProxyPool').value,
+          browser_locale: $('cfgLocale').value,
+          concurrency: Number($('cfgConc').value),
+          retry_limit: Number($('cfgRetry').value),
+          otp_timeout: Number($('cfgOtp').value),
+          request_timeout: Number($('cfgTimeout').value),
+          user_agent: $('cfgUA').value.trim(),
+          sentinel_sv: $('cfgSentinelSv').value.trim(),
+          max_pow_attempts: Number($('cfgMaxPow').value),
+          clear_chats: $('cfgClearChats').checked,
+          logout_all: $('cfgLogoutAll').checked,
+        })});
+        toast('基础与代理池配置已保存'); loadSettings(); refreshAll();
+      }catch(e){ toast(e.message); }
+    };
+    $('btnSaveLinkSettings').onclick = async () => {
+      try{
+        const body = {
+          link_5020_url: $('cfg5020Url').value.trim(),
+          auto_push_5020: $('cfgAuto5020').checked,
+          auto_recharge_5020: $('cfgAutoRecharge5020')?.checked || false,
+          link_5015_url: $('cfg5015Url').value.trim(),
+          auto_push_5015: $('cfgAuto5015').checked,
+        };
+        if($('cfg5020Pw').value.trim()) body.link_5020_password = $('cfg5020Pw').value.trim();
+        if($('cfg5015Pw').value.trim()) body.link_5015_password = $('cfg5015Pw').value.trim();
+        await api('/api/wb/settings', {method:'POST', body:JSON.stringify(body)});
+        toast('联动配置已保存'); loadSettings();
+      }catch(e){ toast(e.message); }
+    };
+    async function testLink(service){
+      try{
+        const url = service === '5020' ? $('cfg5020Url').value.trim() : $('cfg5015Url').value.trim();
+        const password = service === '5020' ? $('cfg5020Pw').value.trim() : $('cfg5015Pw').value.trim();
+        toast(`正在测试 ${service} 连接…`);
+        const d = await api('/api/wb/link/test', {method:'POST', body:JSON.stringify({service, url, password})});
+        toast('✅ ' + d.detail);
+      }catch(e){ toast(`❌ ${service} 测试失败：` + e.message); }
+    }
+    $('btnTest5020').onclick = () => testLink('5020');
+    $('btnTest5015').onclick = () => testLink('5015');
+
+    $('btnStartChain').onclick = async () => {
+      try{
+        toast('正在启动内置二跳链式代理…');
+        const d = await api('/api/wb/proxy-chain', {method:'POST', body:JSON.stringify({
+          enabled: true,
+          first_hop: $('chainFirstHop').value.trim(),
+          base_port: Number($('chainBasePort').value || 31300),
+          upstreams: $('chainUpstreams').value,
+          apply_to_pool: true,
+        })});
+        renderChainState(d.chain || {});
+        toast(`链式代理已启动（${d.chain?.active_count || 0} 节点）并已写入代理池`);
+        loadSettings(); refreshAll();
+      }catch(e){ toast('启动失败：' + e.message); }
+    };
+    $('btnStopChain').onclick = async () => {
+      try{
+        const d = await api('/api/wb/proxy-chain', {method:'POST', body:JSON.stringify({
+          enabled: false,
+          first_hop: $('chainFirstHop').value.trim(),
+          base_port: Number($('chainBasePort').value || 31300),
+          upstreams: $('chainUpstreams').value,
+          apply_to_pool: false,
+        })});
+        renderChainState(d.chain || {});
+        toast('链式代理已停止');
+      }catch(e){ toast(e.message); }
+    };
+    $('btnProbeProxies').onclick = async () => {
+      $('proxyProbeResult').innerHTML = '<div style="color:var(--muted)">正在并发测活所有代理节点…</div>';
+      try{
+        const d = await api('/api/wb/proxies/probe', {method:'POST'});
+        $('proxyHealthBadge').textContent = `代理池 ${d.healthy}/${d.total} 健康`;
+        toast(`测活完成：健康 ${d.healthy} / ${d.total}`);
+        $('proxyProbeResult').innerHTML = (d.items || []).map(x =>
+          `<div class="proxy-item ${x.ok?'ok':'bad'}"><b>${esc(x.proxy)}</b><br>${x.ok ? `${esc(x.ip)} (${esc(x.country)} ${esc(x.city)}) · ${x.ms}ms` : esc(x.error)}</div>`
+        ).join('');
+      }catch(e){ toast(e.message); }
+    };
+
+    let currentPoolTab = '', currentPoolStatus = 'all', poolItemsCache = [], selectedTargetIds = new Set(), activeInboxTargetId = '', activeInboxCode = '';
+    document.querySelectorAll('[data-pool-tab]').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('[data-pool-tab]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentPoolTab = btn.dataset.poolTab || '';
+        loadPools();
+      };
+    });
+    document.querySelectorAll('[data-pool-status]').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('[data-pool-status]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentPoolStatus = btn.dataset.poolStatus || 'all';
+        loadPools();
+      };
+    });
+    $('poolSearchInput').oninput = () => loadPools();
+
+    async function loadPools(){
+      try{
+        const q = encodeURIComponent($('poolSearchInput').value.trim());
+        const d = await api(`/api/wb/targets?pool=${encodeURIComponent(currentPoolTab)}&status=${encodeURIComponent(currentPoolStatus)}&q=${q}`);
+        poolItemsCache = d.items || [];
+        const p = d.pools || {};
+        $('poolOutlookBadge').textContent = `可用 ${p.outlook?.available||0} / 总 ${p.outlook?.total||0}`;
+        $('poolIcloudBadge').textContent = `可用 ${p.icloud?.available||0} / 总 ${p.icloud?.total||0}`;
+        const tb = $('poolTbody');
+        if(!poolItemsCache.length){
+          tb.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">当前筛选下暂无邮箱</td></tr>';
+          return;
+        }
+        const stMap = {available:['可用','good'], assigned:['分配中','warn'], used:['已用完',''], conflict:['已占用','bad'], invalid:['已失效','bad']};
+        tb.innerHTML = poolItemsCache.map(x => {
+          const [txt, cls] = stMap[x.status] || [x.status, ''];
+          const pBadge = x.pool === 'outlook' ? '<span class="b blue">微软 Outlook</span>' : '<span class="b good">iCloud</span>';
+          const chk = selectedTargetIds.has(x.id) ? 'checked' : '';
+          const metaParts = [];
+          if(x.expires_at) metaParts.push('到期: ' + x.expires_at);
+          if(x.last_check_msg) metaParts.push(x.last_check_msg);
+          const metaHtml = metaParts.length ? `<div class="email-sub">${esc(metaParts.join(' · '))}</div>` : '';
+          return `<tr>
+            <td><input type="checkbox" class="tgt-chk" data-id="${esc(x.id)}" ${chk}></td>
+            <td>${pBadge}</td>
+            <td><div style="font-weight:650">${esc(x.email)}</div>${metaHtml}</td>
+            <td style="font-size:12px;color:${x.assigned_email?'#93c5fd':'#64748b'}">${x.assigned_email ? esc(x.assigned_email) : '-'}</td>
+            <td><span class="b ${cls}">${txt}</span></td>
+            <td>
+              <div class="row-actions">
+                <button type="button" class="primary" onclick="openInbox('${esc(x.id)}','${esc(x.email)}')">📬 收件箱</button>
+                <button type="button" onclick="copyTargetRaw('${esc(x.id)}')">📋 卡密</button>
+                <button type="button" class="good" onclick="probeOneTarget('${esc(x.id)}')">测活</button>
+                ${x.status!=='available'?`<button type="button" onclick="resetOneTarget('${esc(x.id)}')">恢复</button>`:''}
+                <button type="button" class="danger" onclick="delTarget('${esc(x.id)}')">删除</button>
+              </div>
+            </td>
+          </tr>`;
+        }).join('');
+        tb.querySelectorAll('.tgt-chk').forEach(el => {
+          el.onchange = () => { el.checked ? selectedTargetIds.add(el.dataset.id) : selectedTargetIds.delete(el.dataset.id); };
+        });
+      }catch(e){ toast(e.message); }
+    }
+    $('chkAllTargets').onchange = e => {
+      selectedTargetIds.clear();
+      if(e.target.checked) poolItemsCache.forEach(x => selectedTargetIds.add(x.id));
+      loadPools();
+    };
+    const selTargetIds = () => selectedTargetIds.size ? Array.from(selectedTargetIds) : [];
+
+    window.copyTargetRaw = async (id) => {
+      try{
+        const d = await api(`/api/wb/targets/${encodeURIComponent(id)}/raw`);
+        await copyText(d.raw, '原卡密');
+      }catch(e){ toast(e.message); }
+    };
+    window.delTarget = async (id) => {
+      await api('/api/wb/targets/delete', {method:'POST', body:JSON.stringify({ids:[id]})});
+      selectedTargetIds.delete(id); loadPools(); loadOverview();
+    };
+    window.resetOneTarget = async (id) => {
+      await api('/api/wb/targets/reset', {method:'POST', body:JSON.stringify({ids:[id]})});
+      toast('已恢复为可用'); loadPools(); loadOverview();
+    };
+    window.probeOneTarget = async (id) => {
+      toast('正在测活该邮箱…');
+      try{
+        const d = await api('/api/wb/targets/probe', {method:'POST', body:JSON.stringify({ids:[id]})});
+        toast(d.healthy ? '测活通过' : '邮箱已失效'); loadPools(); loadOverview();
+      }catch(e){ toast(e.message); }
+    };
+    window.openInbox = async (id, email) => {
+      activeInboxTargetId = id;
+      $('inboxTitle').textContent = '📬 收件箱 · ' + (email || '');
+      $('inboxCodeBanner').hidden = true;
+      $('inboxList').innerHTML = '<div style="color:var(--muted);padding:16px;text-align:center">正在拉取最新邮件…</div>';
+      $('dlgInbox').showModal();
+      await fetchInboxNow();
+    };
+    async function fetchInboxNow(){
+      if(!activeInboxTargetId) return;
+      try{
+        const d = await api(`/api/wb/targets/${encodeURIComponent(activeInboxTargetId)}/inbox`);
+        activeInboxCode = d.latest_code || '';
+        $('inboxCodeBanner').hidden = !activeInboxCode;
+        $('inboxLatestCode').textContent = activeInboxCode || '------';
+        const msgs = d.messages || [];
+        if(!msgs.length){
+          $('inboxList').innerHTML = '<div style="color:var(--muted);padding:20px;text-align:center">收件箱暂无邮件（发送验证码后点击下方刷新）</div>';
+          return;
+        }
+        $('inboxList').innerHTML = msgs.map(m => `
+          <div style="padding:11px 13px;border:1px solid var(--border);border-radius:10px;background:#08101f">
+            <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+              <strong style="font-size:13px;color:#f8fafc">${esc(m.subject || '(无主题)')}</strong>
+              ${m.code ? `<span class="b good" style="cursor:pointer" onclick="copyText('${esc(m.code)}','验证码')">码: ${esc(m.code)}</span>` : ''}
+            </div>
+            <div style="font-size:11px;color:var(--muted);margin-top:3px">[${esc(m.folder)}] ${esc(m.from)} · ${esc(m.date)}</div>
+            <div style="font-size:12px;color:#cbd5e1;margin-top:6px;word-break:break-word">${esc(m.preview || '')}</div>
+          </div>
+        `).join('');
+      }catch(e){
+        $('inboxList').innerHTML = `<div style="color:#fca5a5;padding:16px">拉取失败：${esc(e.message)}</div>`;
+      }
+    }
+    $('btnRefreshInbox').onclick = fetchInboxNow;
+    $('inboxLatestCode').onclick = () => copyText(activeInboxCode, '验证码');
+    $('btnCopyInboxCode').onclick = () => copyText(activeInboxCode, '验证码');
+
+    $('btnProbeTargets').onclick = async () => {
+      const ids = selTargetIds();
+      toast('正在并发测活邮箱池，请稍候…');
+      try{
+        const d = await api('/api/wb/targets/probe', {method:'POST', body:JSON.stringify({pool: currentPoolTab, ids})});
+        toast(`测活完成：健康 ${d.healthy} / 总 ${d.total}，失效 ${d.invalid}`);
+        loadPools(); loadOverview();
+      }catch(e){ toast('测活失败：' + e.message); }
+    };
+    $('btnExportTargets').onclick = async () => {
+      try{
+        const d = await api('/api/wb/targets/export', {method:'POST', body:JSON.stringify({pool: currentPoolTab, only_available: true, ids: selTargetIds()})});
+        if(!d.count) return toast('当前没有可导出的可用邮箱');
+        await navigator.clipboard.writeText(d.content);
+        toast(`已复制 ${d.count} 条可用邮箱原卡密`);
+      }catch(e){ toast(e.message); }
+    };
+    $('btnResetTargets').onclick = async () => {
+      const ids = selTargetIds(); if(!ids.length) return toast('请先勾选邮箱');
+      const d = await api('/api/wb/targets/reset', {method:'POST', body:JSON.stringify({ids})});
+      selectedTargetIds.clear(); toast(`已恢复 ${d.count} 条为可用`); loadPools(); loadOverview();
+    };
+    $('btnDeleteTargets').onclick = async () => {
+      const ids = selTargetIds(); if(!ids.length) return toast('请先勾选邮箱');
+      if(!confirm(`确认删除选中的 ${ids.length} 条邮箱？`)) return;
+      const d = await api('/api/wb/targets/delete', {method:'POST', body:JSON.stringify({ids})});
+      selectedTargetIds.clear(); toast(`已删除 ${d.count} 条`); loadPools(); loadOverview();
+    };
+    async function impPool(pool, elId){
+      try{
+        const txt = $(elId).value;
+        const d = await api('/api/wb/targets/import', {method:'POST', body:JSON.stringify({pool, text:txt})});
+        toast(`倒入成功：新增 ${d.added}，更新 ${d.updated}`);
+        $(elId).value = '';
+        loadPools(); loadOverview();
+      }catch(e){ toast('倒入失败：' + e.message); }
+    }
+    $('btnImpOutlook').onclick = () => impPool('outlook', 'impPoolOutlook');
+    $('btnImpIcloud').onclick = () => impPool('icloud', 'impPoolIcloud');
+    $('btnClearUsedTargets').onclick = async () => {
+      const ids = poolItemsCache.filter(x => ['used','conflict','invalid'].includes(x.status)).map(x => x.id);
+      if(!ids.length) return toast('没有已用完、冲突或失效的邮箱');
+      await api('/api/wb/targets/delete', {method:'POST', body:JSON.stringify({ids})});
+      toast(`已清理 ${ids.length} 条`); loadPools(); loadOverview();
+    };
+
+    refreshAll();
   </script>
 </body>
 </html>

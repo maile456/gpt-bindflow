@@ -1,0 +1,1215 @@
+"""End-to-end Pipeline Engine for GPT BindFlow Workbench:
+   1. Email Rebind (gpt-bindflow native protocol)
+   2. 2FA Rebind + Clear Chats + Logout All (reusing 5020 pure-protocol engine)
+   3. Fresh Web Session Fetch (sessionToken + accessToken + planType)
+"""
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+# Allow importing 5020's battle-tested pure-protocol 2FA & Session modules
+_FETCHER_ROOT = Path("/opt/chatgpt-session-fetcher")
+if _FETCHER_ROOT.is_dir() and str(_FETCHER_ROOT) not in sys.path:
+    sys.path.append(str(_FETCHER_ROOT))
+
+from backend_runtime import pipeline_ops as bf_pipe  # noqa: E402
+from tools import account_pipeline as bf_core  # noqa: E402
+from tools.codex_protocol_login import CodeUrlOtpProvider, MailboxRecord  # noqa: E402
+
+from workbench_db import WorkbenchDB  # noqa: E402
+
+
+
+def _normalize_target_code_url(raw_url: str, email: str) -> str:
+    """Convert SPA share URLs like https://icloud.mida.vip/messages/<email>?token=<tok>
+    into their official JSON API endpoint /api/messages?alias_email=<email>&token=<tok>.
+    """
+    from urllib.parse import urlparse, parse_qs, urlencode, unquote
+    url = str(raw_url or "").strip()
+    if not url:
+        return url
+    parsed = urlparse(url)
+    qs = parse_qs(parsed.query)
+    if parsed.path.startswith("/messages/") and "token" in qs:
+        path_email = unquote(parsed.path[len("/messages/"):].strip("/")) or email
+        params = {"alias_email": path_email, "token": qs["token"][0]}
+        return f"{parsed.scheme}://{parsed.netloc}/api/messages?{urlencode(params)}"
+    return url
+
+
+
+class OutlookOtpProvider:
+    """Fetch 6-digit OpenAI OTP from Outlook via Microsoft OAuth2 (Graph or IMAP XOAUTH2)."""
+
+    def __init__(
+        self,
+        *,
+        email: str,
+        client_id: str,
+        refresh_token: str,
+        timeout: int = 180,
+        interval: float = 3.0,
+        log: Any = None,
+    ) -> None:
+        self.email = str(email or "").strip()
+        self.client_id = str(client_id or "").strip()
+        self.refresh_token = str(refresh_token or "").strip()
+        self.timeout = max(30, int(timeout or 180))
+        self.interval = max(1.5, float(interval or 3.0))
+        self.log = log or (lambda _m: None)
+
+    def _get_token(self, scope: str) -> str:
+        import urllib.request, urllib.parse
+        data = urllib.parse.urlencode({
+            "client_id": self.client_id,
+            "refresh_token": self.refresh_token,
+            "grant_type": "refresh_token",
+            "scope": scope,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+            data=data,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15) as r:
+            res = json.loads(r.read().decode("utf-8"))
+            return str(res.get("access_token") or "")
+
+    @staticmethod
+    def _extract_otp(subject: str, body: str) -> str:
+        import re
+        hay = f"{subject}\n{body}"
+        if not any(k in hay.lower() for k in ("openai", "chatgpt", "verification", "verify", "code", "验证码")):
+            return ""
+        # Prefer explicit 6-digit code in subject first
+        m = re.search(r"(?<!\d)(\d{6})(?!\d)", subject or "")
+        if m:
+            return m.group(1)
+        clean = re.sub(r"<[^>]+>", " ", body or "")
+        m = re.search(r"(?<!\d)(\d{6})(?!\d)", clean)
+        return m.group(1) if m else ""
+
+    def _poll_imap(self, access_token: str, after_ts: float | None) -> str:
+        import imaplib, email as py_email
+        from email.header import decode_header
+        from email.utils import parsedate_to_datetime
+
+        auth_str = f"user={self.email}\x01auth=Bearer {access_token}\x01\x01".encode("utf-8")
+        conn = imaplib.IMAP4_SSL("outlook.office365.com", 993, timeout=15)
+        try:
+            conn.authenticate("XOAUTH2", lambda _x: auth_str)
+            for folder in ("INBOX", "Junk"):
+                try:
+                    typ, _ = conn.select(folder, readonly=True)
+                    if typ != "OK":
+                        continue
+                    typ, data = conn.search(None, "ALL")
+                    if typ != "OK" or not data or not data[0]:
+                        continue
+                    msg_ids = data[0].split()[-10:]
+                    for mid in reversed(msg_ids):
+                        typ, msg_data = conn.fetch(mid, "(RFC822)")
+                        if typ != "OK" or not msg_data or not msg_data[0]:
+                            continue
+                        raw = msg_data[0][1]
+                        if not isinstance(raw, (bytes, bytearray)):
+                            continue
+                        msg = py_email.message_from_bytes(raw)
+                        if after_ts:
+                            date_hdr = msg.get("Date")
+                            if date_hdr:
+                                try:
+                                    dt = parsedate_to_datetime(date_hdr)
+                                    if dt.timestamp() < (after_ts - 60):
+                                        continue
+                                except Exception:
+                                    pass
+                        subj_parts = decode_header(msg.get("Subject") or "")
+                        subj = "".join(
+                            (p.decode(enc or "utf-8", "replace") if isinstance(p, bytes) else str(p))
+                            for p, enc in subj_parts
+                        )
+                        body = ""
+                        if msg.is_multipart():
+                            for part in msg.walk():
+                                ctype = part.get_content_type()
+                                if ctype in ("text/plain", "text/html"):
+                                    pl = part.get_payload(decode=True)
+                                    if pl:
+                                        body += pl.decode(part.get_content_charset() or "utf-8", "replace") + "\n"
+                        else:
+                            pl = msg.get_payload(decode=True)
+                            if pl:
+                                body = pl.decode(msg.get_content_charset() or "utf-8", "replace")
+                        code = self._extract_otp(subj, body)
+                        if code:
+                            return code
+                except Exception:
+                    continue
+        finally:
+            try:
+                conn.logout()
+            except Exception:
+                pass
+        return ""
+
+    def _poll_graph(self, access_token: str, after_ts: float | None) -> str:
+        import urllib.request
+        from datetime import datetime
+        req = urllib.request.Request(
+            "https://graph.microsoft.com/v1.0/me/messages?$top=10&$orderby=receivedDateTime desc&$select=subject,bodyPreview,body,receivedDateTime",
+            headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as r:
+            items = (json.loads(r.read().decode("utf-8")) or {}).get("value") or []
+        for item in items:
+            if after_ts:
+                rd = item.get("receivedDateTime")
+                if rd:
+                    try:
+                        ts = datetime.fromisoformat(rd.replace("Z", "+00:00")).timestamp()
+                        if ts < (after_ts - 60):
+                            continue
+                    except Exception:
+                        pass
+            subj = str(item.get("subject") or "")
+            body = str((item.get("body") or {}).get("content") or item.get("bodyPreview") or "")
+            code = self._extract_otp(subj, body)
+            if code:
+                return code
+        return ""
+
+    def __call__(self, email: str, after_ts: float | None = None, **_: Any) -> str:
+        mode = ""
+        token = ""
+        for cand_mode, scope in (
+            ("imap", "https://outlook.office.com/IMAP.AccessAsUser.All offline_access"),
+            ("graph", "https://graph.microsoft.com/Mail.Read offline_access"),
+        ):
+            try:
+                token = self._get_token(scope)
+                if token:
+                    mode = cand_mode
+                    break
+            except Exception:
+                continue
+        if not token:
+            raise RuntimeError("Outlook OAuth2 获取 access_token 失败（请检查 client_id / refresh_token）")
+        self.log(f"[Step1] Outlook OAuth2 ({mode.upper()}) 鉴权成功，开始轮询 {self.email} 验证码…")
+        deadline = time.time() + self.timeout
+        while time.time() < deadline:
+            try:
+                code = self._poll_imap(token, after_ts) if mode == "imap" else self._poll_graph(token, after_ts)
+                if code:
+                    self.log(f"[Step1] Outlook ({mode.upper()}) 已收到 6 位验证码")
+                    return code
+            except Exception as exc:
+                self.log(f"[Step1] Outlook 轮询重试: {type(exc).__name__}")
+            time.sleep(self.interval)
+        raise TimeoutError(f"Outlook 等待验证码超时 ({self.timeout}s)")
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+
+
+def _session_data_from_stored(acc: dict[str, Any], cfg: dict[str, Any]) -> dict[str, str] | None:
+    """Build bf_core.run_change_email session_data directly from an existing stored Session
+    so accounts that already have a valid Session skip fresh password+2FA login (and avoid
+    triggering post-2FA email_otp_verification)."""
+    import base64
+    import uuid
+
+    sp: dict[str, Any] = {}
+    if acc.get("session_json"):
+        try:
+            parsed = json.loads(acc["session_json"])
+            if isinstance(parsed, dict):
+                sp = parsed
+        except Exception:
+            sp = {}
+
+    at = str(acc.get("access_token") or sp.get("accessToken") or "").strip()
+    st = str(acc.get("session_token") or sp.get("sessionToken") or "").strip()
+    if not at:
+        return None
+
+    acc_id = str((sp.get("account") or {}).get("id") or "").strip()
+    dev_id = str((sp.get("statsigContext") or {}).get("deviceId") or "").strip()
+    sess_id = ""
+    if "." in at:
+        try:
+            parts = at.split(".")
+            pad = parts[1] + "=" * (-len(parts[1]) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(pad).decode("utf-8", "replace"))
+            # Skip if JWT accessToken is already expired
+            exp = claims.get("exp")
+            if isinstance(exp, (int, float)) and exp < time.time() + 60:
+                return None
+            sess_id = str(claims.get("session_id") or claims.get("sid") or "").strip()
+            if not acc_id:
+                auth_c = claims.get("https://api.openai.com/auth") or {}
+                acc_id = str(auth_c.get("chatgpt_account_id") or "").strip()
+        except Exception:
+            pass
+    if not dev_id:
+        dev_id = str(uuid.uuid4())
+    if not sess_id:
+        sess_id = str(uuid.uuid4())
+
+    cookie_parts = []
+    if st:
+        cookie_parts.append(f"__Secure-next-auth.session-token={st}")
+    if dev_id:
+        cookie_parts.append(f"oai-did={dev_id}")
+
+    out = {
+        "email": str(acc.get("current_email") or ""),
+        "access_token": at,
+        "session_token": st,
+        "cookie": "; ".join(cookie_parts),
+        "account_id": acc_id,
+        "device_id": dev_id,
+        "session_id": sess_id,
+        "user_agent": str(cfg.get("user_agent") or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
+    }
+    if bf_core.validate_session(out):
+        return None
+    return out
+
+
+def _login_for_change_email(
+    *,
+    email: str,
+    password: str,
+    totp_secret: str,
+    proxy: str,
+    timeout: int,
+    cfg: dict[str, Any],
+    log: Any = None,
+) -> dict[str, str]:
+    """Use 5020's pure-protocol login (auto-switches from email_otp_verification
+    to password + TOTP channel) to build the exact session_data dict required by
+    bf_core.run_change_email."""
+    import base64
+    import uuid
+    from src.protocol_login import ProtocolSession, login_with_password
+
+    ps = ProtocolSession(
+        proxy=proxy,
+        timeout=timeout,
+        locale=str(cfg.get("browser_locale") or ""),
+        user_agent=str(cfg.get("user_agent") or ""),
+    )
+    res = login_with_password(
+        email=email,
+        password=password,
+        totp_secret=totp_secret,
+        proxy=proxy,
+        timeout=timeout,
+        locale=str(cfg.get("browser_locale") or ""),
+        user_agent=str(cfg.get("user_agent") or ""),
+        sentinel_sv=str(cfg.get("sentinel_sv") or "20260219f9f6"),
+        max_pow_attempts=int(cfg.get("max_pow_attempts") or 500000),
+        log=lambda m: log(f"[Login] {m}") if log else None,
+        session=ps,
+    )
+    sp = res.session if isinstance(res.session, dict) else {}
+    at = str(sp.get("accessToken") or "").strip()
+    st = str(res.session_token or sp.get("sessionToken") or "").strip()
+    acc_id = str((sp.get("account") or {}).get("id") or "").strip()
+    dev_id = str((sp.get("statsigContext") or {}).get("deviceId") or getattr(ps, "device_id", "") or uuid.uuid4()).strip()
+
+    # Extract session_id from JWT accessToken payload if available
+    sess_id = ""
+    if at and "." in at:
+        try:
+            parts = at.split(".")
+            pad = parts[1] + "=" * (-len(parts[1]) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(pad).decode("utf-8", "replace"))
+            sess_id = str(claims.get("session_id") or claims.get("sid") or "").strip()
+            if not acc_id:
+                auth_c = claims.get("https://api.openai.com/auth") or {}
+                acc_id = str(auth_c.get("chatgpt_account_id") or "").strip()
+        except Exception:
+            pass
+    if not sess_id:
+        sess_id = str(uuid.uuid4())
+
+    # Build Cookie header from ProtocolSession jar + sessionToken
+    cookie_pairs: dict[str, str] = {}
+    try:
+        for k, v in ps.session.cookies.items():
+            if k and v:
+                cookie_pairs[str(k)] = str(v)
+    except Exception:
+        pass
+    if st:
+        cookie_pairs.setdefault("__Secure-next-auth.session-token", st)
+    if dev_id:
+        cookie_pairs.setdefault("oai-did", dev_id)
+    cookie_str = "; ".join(f"{k}={v}" for k, v in cookie_pairs.items())
+
+    out = {
+        "email": email,
+        "access_token": at,
+        "session_token": st,
+        "cookie": cookie_str,
+        "account_id": acc_id,
+        "device_id": dev_id,
+        "session_id": sess_id,
+        "user_agent": str(getattr(ps, "user_agent", "") or cfg.get("user_agent") or ""),
+        "_raw_session": sp,
+    }
+    missing = bf_core.validate_session(out)
+    if missing:
+        raise RuntimeError(f"协议登录成功但会话字段缺失: {', '.join(missing)}")
+    return out
+
+
+
+def parse_all_promo_campaigns(payload: Any) -> dict[str, Any]:
+    """Parse OpenAI /backend-api/accounts/check response for ALL eligible promo
+    campaigns (Plus, Go, Pro, Pro Lite, Team, Business, free trials, discounts, etc.)."""
+    accounts = (payload or {}).get("accounts") if isinstance(payload, dict) else None
+    if not isinstance(accounts, dict):
+        raise RuntimeError("OpenAI 账号检查响应缺少 accounts 字段")
+    item = accounts.get("default")
+    if not isinstance(item, dict):
+        item = next((v for k, v in accounts.items() if k != "default" and isinstance(v, dict)), None)
+    if not isinstance(item, dict):
+        raise RuntimeError("OpenAI 账号检查响应缺少默认账号条目")
+
+    account = item.get("account") or {}
+    entitlement = item.get("entitlement") or {}
+    raw_campaigns = item.get("eligible_promo_campaigns") or {}
+    if not isinstance(raw_campaigns, dict):
+        raw_campaigns = {}
+
+    plan_type = str(account.get("plan_type") or "").strip().lower()
+    sub_plan = str(entitlement.get("subscription_plan") or "").strip().lower()
+    expires_at = str(entitlement.get("expires_at") or "").strip()
+    is_free = plan_type == "free" or sub_plan == "chatgptfreeplan"
+
+    plan_names = {
+        "plus": "Plus",
+        "go": "Go",
+        "pro": "Pro",
+        "pro_lite": "Pro Lite",
+        "team": "Team",
+        "business": "Business",
+    }
+
+    promos: list[dict[str, Any]] = []
+    for raw_key, raw_val in raw_campaigns.items():
+        if not raw_val:
+            continue
+        entries = raw_val if isinstance(raw_val, list) else [raw_val]
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            pkey = str(raw_key).strip().lower()
+            pname = plan_names.get(pkey, str(raw_key).strip().upper())
+            cid = str(entry.get("id") or entry.get("campaign_id") or "").strip()
+            meta = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+            disc = meta.get("discount") if isinstance(meta.get("discount"), dict) else {}
+            if not disc and isinstance(entry.get("discount"), dict):
+                disc = entry.get("discount")
+
+            pct = 0.0
+            try:
+                pct = float(disc.get("percentage") or disc.get("percent_off") or meta.get("discount_percentage") or 0.0)
+            except Exception:
+                pct = 0.0
+
+            amt_off = 0.0
+            try:
+                amt_off = float(disc.get("amount_off") or disc.get("amount") or 0.0)
+            except Exception:
+                amt_off = 0.0
+            currency = str(disc.get("currency") or meta.get("currency") or "").upper()
+
+            trial_days = 0
+            try:
+                trial_days = int(meta.get("trial_days") or entry.get("trial_days") or disc.get("trial_days") or 0)
+            except Exception:
+                trial_days = 0
+
+            dur_months = 0
+            try:
+                dur_months = int(disc.get("duration_in_months") or meta.get("duration_in_months") or meta.get("months") or 0)
+            except Exception:
+                dur_months = 0
+
+            offer_type = str(entry.get("type") or meta.get("type") or disc.get("type") or "").strip().lower()
+            raw_text = json.dumps(entry, ensure_ascii=False).lower()
+            is_free_trial = (
+                pct >= 99.9
+                or trial_days > 0
+                or "free_trial" in raw_text
+                or "trial" in offer_type
+                or "free" in offer_type
+            )
+
+            if is_free_trial:
+                desc = f"免费试用{trial_days}天" if trial_days > 0 else ("首月免费" if dur_months == 1 else "免费试用")
+            elif pct > 0:
+                pct_s = f"{pct:g}%OFF"
+                desc = f"{pct_s}×{dur_months}月" if dur_months > 1 else pct_s
+            elif amt_off > 0:
+                cur_sym = "$" if currency in ("", "USD") else f"{currency} "
+                desc = f"立减{cur_sym}{amt_off:g}"
+            else:
+                desc = "专属优惠"
+
+            promos.append({
+                "plan": pkey,
+                "plan_name": pname,
+                "label": f"{pname} {desc}",
+                "campaign_id": cid,
+                "discount_pct": pct,
+                "amount_off": amt_off,
+                "currency": currency,
+                "trial_days": trial_days,
+                "duration_months": dur_months,
+                "is_free_trial": is_free_trial,
+            })
+
+    summary = " / ".join(p["label"] for p in promos) if promos else ("无优惠" if is_free else f"当前 {(plan_type or sub_plan or 'paid').upper()}")
+    return {
+        "ok": True,
+        "plan_type": plan_type or ("free" if is_free else sub_plan),
+        "is_free": is_free,
+        "expires_at": expires_at,
+        "promos": promos,
+        "summary": summary,
+    }
+
+
+class PipelineWorkbenchEngine:
+    def __init__(self, db: WorkbenchDB) -> None:
+        self.db = db
+        self._lock = threading.RLock()
+        self._running = False
+        self._stop_event = threading.Event()
+        self._mode = ""
+        self._total = 0
+        self._done = 0
+        self._ok = 0
+        self._fail = 0
+        self._proxy_idx = 0
+        self._worker_thread: threading.Thread | None = None
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "running": self._running,
+                "mode": self._mode,
+                "total": self._total,
+                "done": self._done,
+                "ok": self._ok,
+                "fail": self._fail,
+                "stop_requested": self._stop_event.is_set(),
+            }
+
+    def _next_proxy(self, pool: list[str]) -> str:
+        if not pool:
+            return ""
+        with self._lock:
+            p = pool[self._proxy_idx % len(pool)]
+            self._proxy_idx += 1
+            return p
+
+    def stop(self) -> dict[str, Any]:
+        self._stop_event.set()
+        return self.status()
+
+    def start(self, account_ids: list[str], *, mode: str = "full", concurrency: int | None = None, target_pool: str = "auto") -> dict[str, Any]:
+        if mode not in {"full", "email_only", "totp_only", "session_only"}:
+            raise ValueError(f"不支持的执行模式: {mode}")
+        with self._lock:
+            if self._running:
+                raise RuntimeError("流水线正在运行中，请先停止或等待完成")
+            valid_ids = [aid for aid in account_ids if self.db.get_account(aid)]
+            if not valid_ids:
+                raise ValueError("没有可执行的账号")
+            cfg = self.db.get_settings()
+            workers = max(1, min(20, int(concurrency or cfg["concurrency"] or 3)))
+            self._running = True
+            self._stop_event.clear()
+            self._mode = mode
+            self._total = len(valid_ids)
+            self._done = 0
+            self._ok = 0
+            self._fail = 0
+            for aid in valid_ids:
+                self.db.update_account(aid, status="running", stage="排队中", message="")
+            t = threading.Thread(
+                target=self._run_batch,
+                args=(valid_ids, mode, workers, cfg, target_pool),
+                name="bindflow-wb-batch",
+                daemon=True,
+            )
+            self._worker_thread = t
+            t.start()
+            return self.status()
+
+    def _run_batch(self, account_ids: list[str], mode: str, workers: int, cfg: dict[str, Any], target_pool: str = "auto") -> None:
+        try:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futs = [pool.submit(self._run_one, aid, mode, cfg, target_pool) for aid in account_ids]
+                for f in futs:
+                    try:
+                        f.result()
+                    except Exception:
+                        pass
+        finally:
+            with self._lock:
+                self._running = False
+
+    def _run_one(self, account_id: str, mode: str, cfg: dict[str, Any], target_pool: str = "auto") -> None:
+        if self._stop_event.is_set():
+            self.db.update_account(account_id, status="pending", stage="已停止", message="用户手动停止")
+            with self._lock:
+                self._done += 1
+            return
+
+        acc = self.db.get_account(account_id)
+        if not acc:
+            with self._lock:
+                self._done += 1
+            return
+
+        proxies = list(cfg.get("proxy_pool") or [])
+        proxy = self._next_proxy(proxies)
+        otp_timeout = int(cfg.get("otp_timeout") or 180)
+        poll_interval = int(cfg.get("poll_interval") or 3)
+        req_timeout = int(cfg.get("request_timeout") or 45)
+        clear_chats = bool(cfg.get("clear_chats", True))
+        logout_all = bool(cfg.get("logout_all", True))
+
+        def log(msg: str) -> None:
+            self.db.append_log(account_id, str(msg)[:300])
+
+        log(f"=== 开始执行模式={mode} proxy={proxy or 'direct'} ===")
+
+        try:
+            # -----------------------------------------------------------------
+            # STEP 1: EMAIL REBIND
+            # -----------------------------------------------------------------
+            if mode in {"full", "email_only"}:
+                if int(acc.get("email_rebound") or 0) == 1 and mode == "full":
+                    log("邮箱已换绑，跳过换绑邮箱步骤")
+                else:
+                    tgt_email = str(acc.get("target_email") or "").strip()
+                    tgt_url = str(acc.get("target_code_url") or "").strip()
+                    want_pool = str(target_pool or "auto").strip().lower()
+                    # If user explicitly picked outlook/icloud pool and account has no target yet (or wants that pool), claim one from pool
+                    if (not tgt_email or not tgt_url) and want_pool in {"outlook", "icloud", "auto"}:
+                        claimed = self.db.claim_target(want_pool, account_id)
+                        if claimed:
+                            tgt_email = claimed["email"]
+                            tgt_url = claimed["code_url"]
+                            self.db.update_account(account_id, target_email=tgt_email, target_code_url=tgt_url)
+                            log(f"[Step1] 已从 [{claimed['pool']}] 邮箱池自动分配目标邮箱：{tgt_email}")
+                    if not tgt_email or not tgt_url:
+                        pool_label = {"outlook": "微软 Outlook 池", "icloud": "iCloud 池"}.get(want_pool, "目标邮箱池")
+                        raise RuntimeError(f"缺少目标新邮箱（{pool_label}已空，请先在「新邮箱库存池」导入）")
+                    self.db.update_account(account_id, stage="1/3 协议登录并换绑邮箱", message=f"目标: {tgt_email}")
+                    log(f"[Step1] 协议登录源账号 {acc['current_email']} 并换绑至 {tgt_email}")
+
+                    session_data = _session_data_from_stored(acc, cfg)
+                    if session_data:
+                        log("[Step1] 检测到库中已有有效 Session，优先直接复用（免重登绕开二次邮箱验证）")
+                    else:
+                        session_data = _login_for_change_email(
+                            email=acc["current_email"],
+                            password=acc["password"],
+                            totp_secret=acc["totp_secret"],
+                            proxy=proxy,
+                            timeout=req_timeout,
+                            cfg=cfg,
+                            log=log,
+                        )
+                    if not isinstance(session_data, dict):
+                        raise RuntimeError("登录成功但未拿到 Web 会话数据")
+                    # Persist fresh Session immediately so even if email change hits 24h cooldown, we keep Session & promos
+                    try:
+                        if session_data.get("access_token"):
+                            sp_obj = session_data.get("_raw_session") if isinstance(session_data.get("_raw_session"), dict) else {}
+                            upd_s: dict[str, Any] = {
+                                "session_ready": 1,
+                                "access_token": str(session_data.get("access_token") or ""),
+                                "session_token": str(session_data.get("session_token") or ""),
+                            }
+                            if sp_obj:
+                                upd_s["session_json"] = json.dumps(sp_obj, ensure_ascii=False)
+                                upd_s["plan_type"] = str((sp_obj.get("account") or {}).get("planType") or "")
+                                upd_s["session_expires"] = str(sp_obj.get("expires") or "")
+                            self.db.update_account(account_id, **upd_s)
+                            acc = self.db.get_account(account_id) or acc
+                            self.probe_account_promos(account_id)
+                    except Exception:
+                        pass
+
+                    src_rec = MailboxRecord(email=acc["current_email"], code_url="")
+                    if tgt_url.startswith("outlook://"):
+                        ocfg = json.loads(tgt_url[len("outlook://"):])
+                        tgt_rec = MailboxRecord(email=tgt_email, code_url="https://outlook.office365.com")
+                        otp_provider = OutlookOtpProvider(
+                            email=ocfg.get("email") or tgt_email,
+                            client_id=ocfg.get("client_id") or "",
+                            refresh_token=ocfg.get("refresh_token") or "",
+                            timeout=otp_timeout,
+                            interval=poll_interval,
+                            log=log,
+                        )
+                    else:
+                        eff_tgt_url = _normalize_target_code_url(tgt_url, tgt_email)
+                        if eff_tgt_url != tgt_url:
+                            log(f"[Step1] 已自动识别 HME 分享链接并转为 JSON 取码接口")
+                        tgt_rec = MailboxRecord(email=tgt_email, code_url=eff_tgt_url)
+                        otp_provider = CodeUrlOtpProvider(
+                            records=[tgt_rec],
+                            timeout=otp_timeout,
+                            interval=poll_interval,
+                        )
+
+                    def _reauth() -> dict[str, str] | None:
+                        log("[Step1] 遇到 401，自动重登刷新会话...")
+                        return bf_pipe._reauth_change_session(
+                            src_cred,
+                            proxy=proxy,
+                            otp_timeout=otp_timeout,
+                            progress=lambda st, msg="", **_kw: log(f"[Reauth:{st}] {msg}"),
+                        )
+
+                    self.db.update_account(account_id, stage="1/3 发送新邮箱验证码并校验", message=f"等待 {tgt_email} 收码")
+                    ch_res = bf_core.run_change_email(
+                        source=src_rec,
+                        replacement=tgt_rec,
+                        session_data=session_data,
+                        otp_provider=otp_provider,
+                        proxy=proxy or None,
+                        timeout=req_timeout,
+                        reauth_callback=_reauth,
+                    )
+                    if not ch_res.get("ok") and str(ch_res.get("status") or "") == "email_already_linked" and want_pool in {"outlook", "icloud", "auto"}:
+                        self.db.mark_target_status(tgt_email, "conflict")
+                        log(f"[Step1] 目标邮箱 {tgt_email} 已被占用，自动换池里下一个可用邮箱重试…")
+                        claimed2 = self.db.claim_target(want_pool, account_id)
+                        if claimed2:
+                            tgt_email = claimed2["email"]
+                            tgt_url = claimed2["code_url"]
+                            self.db.update_account(account_id, target_email=tgt_email, target_code_url=tgt_url)
+                            if tgt_url.startswith("outlook://"):
+                                oc2 = json.loads(tgt_url[len("outlook://"):])
+                                tgt_rec = MailboxRecord(email=tgt_email, code_url="https://outlook.office365.com")
+                                otp_provider = OutlookOtpProvider(email=oc2.get("email") or tgt_email, client_id=oc2.get("client_id") or "", refresh_token=oc2.get("refresh_token") or "", timeout=otp_timeout, interval=poll_interval, log=log)
+                            else:
+                                eff2 = _normalize_target_code_url(tgt_url, tgt_email)
+                                tgt_rec = MailboxRecord(email=tgt_email, code_url=eff2)
+                                otp_provider = CodeUrlOtpProvider(records=[tgt_rec], timeout=otp_timeout, interval=poll_interval)
+                            ch_res = bf_core.run_change_email(source=src_rec, replacement=tgt_rec, session_data=session_data, otp_provider=otp_provider, proxy=proxy or None, timeout=req_timeout, reauth_callback=_reauth)
+                    if not ch_res.get("ok"):
+                        reason = str(ch_res.get("status") or "change_failed")
+                        if reason == "email_already_linked":
+                            self.db.mark_target_status(tgt_email, "conflict")
+                            self.db.update_account(account_id, target_email="", target_code_url="")
+                        else:
+                            self.db.mark_target_status(tgt_email, "available")
+                        resp_info = ch_res.get("response") or {}
+                        detail = resp_info.get("detail") or resp_info.get("message") or ""
+                        raise RuntimeError(f"换绑邮箱失败 ({reason}): {detail}".strip(": "))
+
+                    self.db.mark_target_status(tgt_email, "used")
+                    self.db.update_account(
+                        account_id,
+                        current_email=tgt_email,
+                        email_rebound=1,
+                        rebound_email_at=_now_iso(),
+                        message=f"邮箱已换绑 → {tgt_email}",
+                    )
+                    acc = self.db.get_account(account_id) or acc
+                    log(f"[Step1] 邮箱换绑成功！新邮箱={tgt_email}")
+
+            if self._stop_event.is_set():
+                raise RuntimeError("用户手动停止")
+
+            # -----------------------------------------------------------------
+            # STEP 2: 2FA REBIND + CLEAR CHATS + LOGOUT ALL + FRESH SESSION
+            # -----------------------------------------------------------------
+            if mode in {"full", "totp_only"}:
+                if not int(acc.get("email_rebound") or 0):
+                    raise RuntimeError("必须先完成「换绑邮箱」，才能执行「换 2FA」")
+                if int(acc.get("totp_rebound") or 0) == 1 and mode == "full":
+                    log("2FA 已换绑，跳过换 2FA 步骤")
+                else:
+                    from src.rebind import rebind_account  # from 5020
+
+                    self.db.update_account(account_id, stage="2/3 换绑 2FA + 全登出", message="正在登录并换绑新 TOTP 密钥")
+                    log(f"[Step2] 开始换绑 2FA (email={acc['current_email']}, logout_all={logout_all})")
+                    old_secret = acc["totp_secret"]
+
+                    def _on_activated(new_sec: str) -> None:
+                        self.db.update_account(
+                            account_id,
+                            old_totp_secret=old_secret,
+                            totp_secret=new_sec,
+                            totp_rebound=1,
+                            rebound_totp_at=_now_iso(),
+                        )
+                        log("[Step2] 新 2FA 密钥已激活并立即落盘保存")
+
+                    outcome = rebind_account(
+                        email=acc["current_email"],
+                        password=acc["password"],
+                        totp_secret=acc["totp_secret"],
+                        proxy=proxy,
+                        timeout=req_timeout,
+                        clear_chats=clear_chats,
+                        logout_all=logout_all,
+                        require_plus=False,
+                        keep_session=True,
+                        stage_cb=lambda s: self.db.update_account(account_id, stage=f"2/3 {s}"),
+                        log=lambda m: log(f"[2FA] {m}"),
+                        on_activated=_on_activated,
+                    )
+                    if not outcome.ok:
+                        raise RuntimeError(f"换绑 2FA 失败: {outcome.error or outcome.error_code or 'unknown'}")
+
+                    upd: dict[str, Any] = {
+                        "totp_rebound": 1,
+                        "rebound_totp_at": _now_iso(),
+                    }
+                    if outcome.new_secret:
+                        upd["old_totp_secret"] = old_secret
+                        upd["totp_secret"] = outcome.new_secret
+                    if isinstance(outcome.session_payload, dict) and outcome.session_payload:
+                        sp = outcome.session_payload
+                        upd["session_ready"] = 1
+                        upd["session_json"] = json.dumps(sp, ensure_ascii=False)
+                        upd["access_token"] = str(sp.get("accessToken") or "")
+                        upd["session_token"] = str(outcome.session_token or sp.get("sessionToken") or "")
+                        upd["plan_type"] = str((sp.get("account") or {}).get("planType") or "")
+                        upd["session_expires"] = str(sp.get("expires") or "")
+                    self.db.update_account(account_id, **upd)
+                    acc = self.db.get_account(account_id) or acc
+                    log(f"[Step2] 2FA 换绑完成！清理对话={outcome.conversations_cleared} 踢出设备={outcome.logged_out_devices}")
+
+            if self._stop_event.is_set():
+                raise RuntimeError("用户手动停止")
+
+            # -----------------------------------------------------------------
+            # STEP 3: FETCH / ENSURE FRESH WEB SESSION
+            # -----------------------------------------------------------------
+            need_session = (mode == "session_only") or (mode == "full" and not int(acc.get("session_ready") or 0))
+            if need_session:
+                from src.protocol_login import login_with_password  # from 5020
+
+                self.db.update_account(account_id, stage="3/3 获取最新 Web Session", message="正在用新凭证拿 Session")
+                log(f"[Step3] 获取最新 Web Session (email={acc['current_email']})")
+                res = login_with_password(
+                    email=acc["current_email"],
+                    password=acc["password"],
+                    totp_secret=acc["totp_secret"],
+                    proxy=proxy,
+                    timeout=req_timeout,
+                    log=lambda m: log(f"[Session] {m}"),
+                )
+                if not res.ok or not isinstance(res.session_payload, dict):
+                    raise RuntimeError(f"获取 Session 失败: {res.error or 'no session payload'}")
+                sp = res.session_payload
+                self.db.update_account(
+                    account_id,
+                    session_ready=1,
+                    session_json=json.dumps(sp, ensure_ascii=False),
+                    access_token=str(sp.get("accessToken") or ""),
+                    session_token=str(res.session_token or sp.get("sessionToken") or ""),
+                    plan_type=str((sp.get("account") or {}).get("planType") or ""),
+                    session_expires=str(sp.get("expires") or ""),
+                )
+                acc = self.db.get_account(account_id) or acc
+                log(f"[Step3] 已拿到完整 Web Session (plan={acc.get('plan_type') or '-'})")
+
+            # Final status calculation
+            is_complete = bool(
+                int(acc.get("email_rebound") or 0)
+                and int(acc.get("totp_rebound") or 0)
+                and int(acc.get("session_ready") or 0)
+            )
+            done_stage = "成品就绪" if is_complete else (
+                "已换绑邮箱" if mode == "email_only" else (
+                    "已换2FA+Session" if mode == "totp_only" else "已拿Session"
+                )
+            )
+            self.db.update_account(
+                account_id,
+                status="success" if (is_complete or mode != "full") else "partial",
+                stage=done_stage,
+                message=f"{done_stage} ({acc.get('plan_type') or 'unknown'})",
+            )
+            log(f"=== 任务完成：{done_stage} ===")
+            if is_complete:
+                if cfg.get("auto_push_5020"):
+                    try:
+                        self.push_accounts([account_id], "5020")
+                    except Exception as pe:
+                        log(f"[自动推5020] 失败: {pe}")
+                if cfg.get("auto_push_5015"):
+                    try:
+                        self.push_accounts([account_id], "5015")
+                    except Exception as pe:
+                        log(f"[自动推5015] 失败: {pe}")
+            with self._lock:
+                self._ok += 1
+                self._done += 1
+        except Exception as exc:
+            err = str(exc)[:300]
+            log(f"❌ 失败：{err}")
+            self.db.update_account(account_id, status="failed", stage="执行失败", message=err)
+            with self._lock:
+                self._fail += 1
+                self._done += 1
+
+
+    def refresh_session_1s(self, account_id: str) -> dict[str, Any]:
+        from src.protocol_login import refresh_with_cookie
+        acc = self.db.get_account(account_id)
+        if not acc:
+            return {"ok": False, "error": "账号不存在"}
+        st = str(acc.get("session_token") or "").strip()
+        if not st and acc.get("session_json"):
+            try:
+                st = str(json.loads(acc["session_json"]).get("sessionToken") or "").strip()
+            except Exception:
+                st = ""
+        if not st:
+            return {"ok": False, "error": "该账号暂无 sessionToken，无法 1s 刷新"}
+        cfg = self.db.get_settings()
+        proxy = self._next_proxy(list(cfg.get("proxy_pool") or []))
+        req_timeout = int(cfg.get("request_timeout") or 30)
+        try:
+            res = refresh_with_cookie(
+                session_token=st,
+                proxy=proxy,
+                timeout=req_timeout,
+                locale=str(cfg.get("browser_locale") or ""),
+                user_agent=str(cfg.get("user_agent") or ""),
+            )
+            sp = res.session if isinstance(getattr(res, "session", None), dict) else {}
+            if not sp or not sp.get("accessToken"):
+                return {"ok": False, "error": "Cookie 已过期，请点「🔑拿Session」重新登录"}
+            new_st = str(getattr(res, "session_token", "") or sp.get("sessionToken") or st)
+            plan = str((sp.get("account") or {}).get("planType") or "")
+            self.db.update_account(
+                account_id,
+                session_ready=1,
+                session_json=json.dumps(sp, ensure_ascii=False),
+                access_token=str(sp.get("accessToken") or ""),
+                session_token=new_st,
+                plan_type=plan,
+                session_expires=str(sp.get("expires") or ""),
+            )
+            self.db.append_log(account_id, f"[1s刷新] Cookie 刷新 Session 成功 (plan={plan or '-'})")
+            return {"ok": True, "plan_type": plan, "expires": str(sp.get("expires") or "")}
+        except Exception as e:
+            return {"ok": False, "error": f"1s 刷新失败: {e}"}
+
+    def _resolve_link_creds(self, svc: str, override_url: str = "", override_pw: str = "") -> tuple[str, str]:
+        cfg = self.db.get_settings()
+        base_url = str(override_url or cfg.get(f"link_{svc}_url") or f"http://127.0.0.1:{svc}").strip().rstrip("/")
+        pwd = str(override_pw or cfg.get(f"link_{svc}_password") or "").strip()
+        if not pwd:
+            env_map = {
+                "5020": ("/opt/chatgpt-session-fetcher/.env", ("WEBUI_PASSWORD", "ADMIN_PASSWORD")),
+                "5015": ("/opt/codex-auto-sms-receiver/.env", ("WEBUI_AUTH_CODE", "ADMIN_PASSWORD", "WEBUI_PASSWORD", "CODEX_WEBUI_PASSWORD")),
+            }
+            ep, keys = env_map[svc]
+            try:
+                for line in Path(ep).read_text(encoding="utf-8", errors="replace").splitlines():
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    if k.strip() in keys and v.strip():
+                        pwd = v.strip().strip('"').strip("'")
+                        break
+            except Exception:
+                pass
+        return base_url, pwd
+
+    def _login_5020_session(self, base_url: str, pwd: str):
+        import requests as _req
+        sess = _req.Session()
+        if pwd:
+            lr = sess.post(f"{base_url}/login", data={"password": pwd}, timeout=8, allow_redirects=False)
+            if lr.status_code not in (200, 302, 303):
+                sess.close()
+                raise RuntimeError(f"5020 登录失败 (HTTP {lr.status_code})")
+            if lr.status_code in (302, 303) and "/login" in str(lr.headers.get("Location") or ""):
+                sess.close()
+                raise RuntimeError("5020 管理密码错误")
+        return sess
+
+    def get_link_status(self) -> dict[str, Any]:
+        from src.codex_linker import CodexReceiverHttpClient
+        out: dict[str, Any] = {"5020": {"ok": False}, "5015": {"ok": False}}
+
+        # Check 5020 + half-price CDK pool
+        url5020, pw5020 = self._resolve_link_creds("5020")
+        try:
+            s = self._login_5020_session(url5020, pw5020)
+            try:
+                hr = s.get(f"{url5020}/health", timeout=5)
+                cdks = s.get(f"{url5020}/api/ph5/cdks", timeout=6).json()
+                counts = cdks.get("counts") or {}
+                out["5020"] = {
+                    "ok": hr.status_code == 200,
+                    "url": url5020,
+                    "cdk_available": int(counts.get("available") or 0),
+                    "cdk_total": int(counts.get("total") or 0),
+                    "detail": f"5020 正常 · 半价 CDK 可用 {int(counts.get('available') or 0)}/{int(counts.get('total') or 0)}",
+                }
+            finally:
+                s.close()
+        except Exception as e:
+            out["5020"] = {"ok": False, "url": url5020, "detail": str(e)}
+
+        # Check 5015 via CodexReceiverHttpClient (JSON auth)
+        url5015, pw5015 = self._resolve_link_creds("5015")
+        try:
+            cli = CodexReceiverHttpClient(url5015, pw5015, timeout=6.0)
+            ov = cli.overview()
+            out["5015"] = {
+                "ok": True,
+                "url": url5015,
+                "detail": "5015 接码机连接与鉴权正常",
+                "overview_ok": bool(ov),
+            }
+        except Exception as e:
+            out["5015"] = {"ok": False, "url": url5015, "detail": str(e)}
+
+        return out
+
+    def push_accounts(
+        self,
+        account_ids: list[str],
+        target_service: str,
+        *,
+        auto_recharge: bool = False,
+        auto_submit: bool = True,
+    ) -> dict[str, Any]:
+        from src.codex_linker import CodexReceiverHttpClient
+        svc = str(target_service or "").strip().lower()
+        if svc not in {"5020", "5015"}:
+            return {"ok": False, "error": "仅支持推送到 5020 或 5015"}
+        base_url, pwd = self._resolve_link_creds(svc)
+
+        accs = [self.db.get_account(aid) for aid in account_ids]
+        accs = [a for a in accs if a]
+        if not accs:
+            return {"ok": False, "error": "没有可推送的账号"}
+
+        lines = []
+        for a in accs:
+            lines.append(f"{a['current_email']}----{a['password']}----{a['totp_secret']}")
+        text_blob = chr(10).join(lines)
+        now = _now_iso()
+
+        if svc == "5020":
+            sess = self._login_5020_session(base_url, pwd)
+            try:
+                r = sess.post(f"{base_url}/api/accounts/import", json={"text": text_blob}, timeout=15)
+                if r.status_code >= 400:
+                    return {"ok": False, "error": f"推送 5020 失败 (HTTP {r.status_code}): {r.text[:160]}"}
+                recharged_ids: list[str] = []
+                recharge_msg = ""
+                if auto_recharge:
+                    # Look up imported account IDs in 5020 by email and start half-price recharge
+                    lr = sess.get(f"{base_url}/api/accounts", timeout=10).json()
+                    email_set = {a["current_email"].strip().lower() for a in accs}
+                    id_map = {
+                        str(item.get("email") or "").strip().lower(): str(item.get("id") or "")
+                        for item in (lr.get("accounts") or [])
+                        if str(item.get("email") or "").strip().lower() in email_set
+                    }
+                    recharged_ids = [v for v in id_map.values() if v]
+                    if recharged_ids:
+                        rr = sess.post(
+                            f"{base_url}/api/ph5/recharge/start",
+                            json={"account_ids": recharged_ids},
+                            timeout=15,
+                        )
+                        if rr.status_code < 400:
+                            recharge_msg = f"并已启动 {len(recharged_ids)} 个账号的半价开 Plus 任务"
+                        else:
+                            recharge_msg = f"（已导入 5020，但启动半价充值提示：{rr.text[:120]}）"
+                for a in accs:
+                    self.db.update_account(a["id"], pushed_5020_at=now)
+                    self.db.append_log(a["id"], f"[联动5020] 已推送到 5020 {recharge_msg}".strip())
+                return {
+                    "ok": True,
+                    "pushed": len(accs),
+                    "service": "5020",
+                    "auto_recharge": auto_recharge,
+                    "recharge_started": len(recharged_ids),
+                    "detail": f"已推送 {len(accs)} 个到 5020 {recharge_msg}".strip(),
+                }
+            finally:
+                sess.close()
+        else:
+            cli = CodexReceiverHttpClient(base_url, pwd, timeout=15.0)
+            cli.import_accounts(lines, source="password_totp")
+            submitted = 0
+            submit_errs: list[str] = []
+            for a in accs:
+                sms_st = "已导入待接码"
+                if auto_submit:
+                    try:
+                        cli.submit_account(a["current_email"], force=False)
+                        submitted += 1
+                        sms_st = "已入接码队列"
+                    except Exception as se:
+                        submit_errs.append(f"{a['current_email']}: {se}")
+                        sms_st = f"入队提示: {str(se)[:40]}"
+                self.db.update_account(a["id"], pushed_5015_at=now, sms_status=sms_st)
+                self.db.append_log(a["id"], f"[联动5015] 已推送到接码机 ({sms_st})")
+            detail = f"已推送 {len(accs)} 个到 5015"
+            if auto_submit:
+                detail += f"，自动提交接码队列 {submitted} 个"
+            return {
+                "ok": True,
+                "pushed": len(accs),
+                "submitted": submitted,
+                "service": "5015",
+                "detail": detail,
+                "warnings": submit_errs[:5],
+            }
+
+    def sync_5015_status(self) -> dict[str, Any]:
+        from src.codex_linker import CodexReceiverHttpClient
+        accs = self.db.list_accounts(include_secrets=False)
+        pushed = [a for a in accs if a.get("pushed_5015_at")]
+        if not pushed:
+            return {"ok": True, "synced": 0, "detail": "暂无已推送到 5015 的账号"}
+        base_url, pwd = self._resolve_link_creds("5015")
+        cli = CodexReceiverHttpClient(base_url, pwd, timeout=12.0)
+        emails = [a["current_email"] for a in pushed]
+        st_map = cli.status_batch(emails)
+        updated = 0
+        for a in pushed:
+            em = a["current_email"]
+            info = st_map.get(em) or st_map.get(em.lower())
+            if not isinstance(info, dict):
+                continue
+            raw_st = str(info.get("status") or info.get("sms_status") or "").strip().lower()
+            phone = str(info.get("phone_number") or info.get("phone") or "").strip()
+            label_map = {
+                "success": "✅ 已接码",
+                "completed": "✅ 已接码",
+                "done": "✅ 已接码",
+                "running": "⏳ 接码中",
+                "queued": "🕒 队列中",
+                "pending": "🕒 待接码",
+                "failed": "❌ 接码失败",
+            }
+            lbl = label_map.get(raw_st, raw_st or "已同步")
+            if phone and "已接码" in lbl:
+                lbl = f"{lbl} ({phone})"
+            self.db.update_account(a["id"], sms_status=lbl)
+            updated += 1
+        return {"ok": True, "synced": updated, "detail": f"已同步 {updated} 个账号的 5015 接码状态"}
+
+    def probe_account_promos(self, account_id: str) -> dict[str, Any]:
+        acc = self.db.get_account(account_id)
+        if not acc:
+            return {"ok": False, "id": account_id, "error": "账号不存在"}
+        at = str(acc.get("access_token") or "").strip()
+        if not at and acc.get("session_json"):
+            try:
+                sp = json.loads(acc["session_json"])
+                at = str(sp.get("accessToken") or "").strip()
+            except Exception:
+                pass
+        if not at:
+            return {"ok": False, "id": account_id, "email": acc.get("current_email"), "error": "尚无 Session/accessToken，请先拿 Session"}
+
+        cfg = self.db.get_settings()
+        proxies = list(cfg.get("proxy_pool") or [])
+        proxy = self._next_proxy(proxies)
+        req_timeout = min(25, int(cfg.get("request_timeout") or 25))
+        st = str(acc.get("session_token") or "").strip()
+
+        from curl_cffi import requests as cffi_req
+        headers = {
+            "Authorization": f"Bearer {at}",
+            "Accept": "application/json",
+            "User-Agent": str(cfg.get("user_agent") or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
+            "Origin": "https://chatgpt.com",
+            "Referer": "https://chatgpt.com/",
+        }
+        if st:
+            headers["Cookie"] = f"__Secure-next-auth.session-token={st}"
+        kwargs: dict[str, Any] = {"headers": headers, "timeout": req_timeout, "impersonate": "chrome131"}
+        if proxy:
+            kwargs["proxies"] = {"http": proxy, "https": proxy}
+
+        resp = cffi_req.get("https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27", **kwargs)
+        if resp.status_code == 401:
+            # Access token expired (or invalidated after email change) -> auto 1s Cookie refresh and retry once
+            ref = self.refresh_session_1s(account_id)
+            if ref.get("ok"):
+                acc2 = self.db.get_account(account_id) or acc
+                new_at = str(acc2.get("access_token") or "").strip()
+                new_st = str(acc2.get("session_token") or "").strip()
+                if new_at:
+                    headers["Authorization"] = f"Bearer {new_at}"
+                    if new_st:
+                        headers["Cookie"] = f"__Secure-next-auth.session-token={new_st}"
+                    resp = cffi_req.get("https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27", **kwargs)
+        if resp.status_code != 200:
+            hint = "（Session 已失效，请先点「🔑拿Session」刷新）" if resp.status_code == 401 else ""
+            return {"ok": False, "id": account_id, "email": acc.get("current_email"), "error": f"OpenAI 返回 HTTP {resp.status_code}{hint}"}
+        try:
+            data = resp.json()
+        except Exception:
+            return {"ok": False, "id": account_id, "email": acc.get("current_email"), "error": "返回内容非 JSON（可能被 CF 拦截）"}
+
+        parsed = parse_all_promo_campaigns(data)
+        upd: dict[str, Any] = {
+            "promos_json": json.dumps(parsed["promos"], ensure_ascii=False),
+            "promo_summary": parsed["summary"],
+            "promo_checked_at": _now_iso(),
+        }
+        if parsed.get("plan_type"):
+            upd["plan_type"] = parsed["plan_type"]
+        self.db.update_account(account_id, **upd)
+        self.db.append_log(account_id, f"[优惠探测] 套餐={parsed['plan_type']} 结果={parsed['summary']}")
+        return {"ok": True, "id": account_id, "email": acc.get("current_email"), **parsed}
+
+    def probe_promos_batch(self, account_ids: list[str] | None = None) -> dict[str, Any]:
+        if account_ids:
+            targets = list(account_ids)
+        else:
+            all_accs = self.db.list_accounts(include_secrets=False)
+            targets = [a["id"] for a in all_accs if a.get("has_session")]
+        if not targets:
+            return {"ok": True, "checked": 0, "hit": 0, "failed": 0, "items": []}
+        results = []
+        with ThreadPoolExecutor(max_workers=min(6, len(targets))) as pool:
+            for r in pool.map(self.probe_account_promos, targets):
+                results.append(r)
+        checked = sum(1 for r in results if r.get("ok"))
+        hit = sum(1 for r in results if r.get("ok") and r.get("promos"))
+        failed = len(results) - checked
+        return {"ok": True, "checked": checked, "hit": hit, "failed": failed, "items": results}

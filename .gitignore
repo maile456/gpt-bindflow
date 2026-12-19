@@ -5,3 +5,10 @@ logs/*
 data/
 login.txt
 change.txt
+
+.env
+*.log
+*.bak
+*.db
+*.db-wal
+*.db-shm
