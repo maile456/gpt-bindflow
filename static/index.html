@@ -120,6 +120,7 @@
     .b.good{background:rgba(34,197,94,.16);color:#4ade80}
     .b.blue{background:rgba(59,130,246,.18);color:#93c5fd}
     .b.purple{background:rgba(168,85,247,.18);color:#d8b4fe}
+    .b.plus-pill{background:linear-gradient(135deg,rgba(16,185,129,.22),rgba(59,130,246,.22));border:1px solid rgba(52,211,153,.45);color:#6ee7b7;letter-spacing:.04em}
     .b.warn{background:rgba(245,158,11,.16);color:#fcd34d}
     .b.bad{background:rgba(239,68,68,.16);color:#fca5a5}
     .row-actions{display:flex;flex-wrap:wrap;gap:5px}
@@ -247,7 +248,7 @@
           <button type="button" class="warn" id="btnRetryFailed">🔁 重跑失败</button>
           <span style="display:inline-flex;align-items:center;gap:5px;padding:2px 6px;border-radius:10px;border:1px solid rgba(16,185,129,.35);background:rgba(16,185,129,.08)">
             <input type="number" id="rechargeLimitInput" min="1" max="500" placeholder="全开" title="限制本次开通半价 Plus 的数量，留空为全部" style="width:62px;height:27px;padding:2px 7px;font-size:12px;text-align:center">
-            <button type="button" class="good" id="btnRechargePlus" style="padding:5px 10px">★ 开半价Plus</button>
+            <button type="button" class="good" id="btnRechargePlus" style="padding:5px 10px">开半价 Plus</button>
             <button type="button" id="btnOpenCdks" style="padding:5px 9px;font-size:12px">🎫 CDK (<span id="cntCdkAvail">0</span>)</button>
             <button type="button" class="danger" id="btnStopRecharge" style="padding:5px 9px" hidden>⏹ 停充</button>
           </span>
@@ -416,7 +417,7 @@
         <div class="two-col">
           <div class="cfg-box">
             <div style="display:flex;justify-content:space-between;align-items:center">
-              <strong style="font-size:13.5px;color:#4ade80">★ 原生半价开 Plus 充值接口 (PH5)</strong>
+              <strong style="font-size:13.5px;color:#4ade80">原生半价开 Plus 充值接口 (PH5)</strong>
             </div>
             <label class="cfg-field">充值接口地址（默认 https://maile123.bond）<input type="text" id="cfgPh5Base" placeholder="https://maile123.bond"></label>
             <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#4ade80"><input type="checkbox" id="cfgAuto5015AfterPlus"> 充完 Plus 后自动推送到 5015 接码队列</label>
@@ -605,7 +606,7 @@
       </div>
     </div>
     <div class="dlg-foot">
-      <button type="button" class="good" id="btnStartAllPlus">★ 立即开半价 Plus</button>
+      <button type="button" class="good" id="btnStartAllPlus">立即开半价 Plus</button>
       <button type="button" onclick="dlgCdks.close()">关闭</button>
     </div>
   </dialog>
@@ -744,8 +745,9 @@
           ? `<div class="email-sub" style="color:#fcd34d">接码成本：${sUsd > 0 ? `$${sUsd.toFixed(2)} ` : ''}(¥${sCost.toFixed(2)})</div>`
           : '';
         const plusDateHtml = isPlus
-          ? `<div style="font-weight:700;color:#c084fc">★ Plus${a.plus_active_until ? ` · 至 ${esc(a.plus_active_until)}` : ' 已开通'}</div>`
+          ? `<div style="display:flex;align-items:center;gap:6px;white-space:nowrap"><span class="b plus-pill">PLUS</span></div>${a.plus_active_until ? `<div class="email-sub" style="color:#86efac;white-space:nowrap">有效期至 ${esc(a.plus_active_until)}</div>` : ''}`
           : `<div style="font-size:12px;color:${a.has_target?'#cbd5e1':'#64748b'}">${a.target_email ? `目标: ${esc(a.target_email)}` : '未配对新邮箱'}</div>`;
+        const cleanSms = String(a.sms_status || '').replace(/^✅\s*/, '');
         return `<tr>
           <td><input type="checkbox" class="row-chk" data-id="${esc(a.id)}" ${chk}></td>
           <td>
@@ -755,32 +757,32 @@
               <span class="b ${a.email_rebound?'good':''}">${a.email_rebound?'已换绑邮箱':'未换绑'}</span>
               <span class="b ${a.totp_rebound?'good':''}">${a.totp_rebound?'已换2FA':'原2FA'}</span>
               <span class="b ${a.has_session?'blue':''}">${a.has_session?'Session就绪':'无Session'}</span>
-              ${isPlus ? `<span class="b purple">★ PLUS</span>` : (a.plan_type?`<span class="b">${esc(a.plan_type.toUpperCase())}</span>`:'')}
-              ${!isPlus && (a.promos && a.promos.length) ? a.promos.map(p => `<span class="b warn" title="活动ID: ${esc(p.campaign_id||'-')}">🎁 ${esc(p.label)}</span>`).join('') : (!isPlus && a.promo_checked_at ? `<span class="b">无优惠</span>` : '')}
+              ${isPlus ? `<span class="b plus-pill">PLUS</span>` : (a.plan_type?`<span class="b">${esc(a.plan_type.toUpperCase())}</span>`:'')}
+              ${!isPlus && (a.promos && a.promos.length) ? a.promos.map(p => `<span class="b warn" title="活动ID: ${esc(p.campaign_id||'-')}">${esc(p.label)}</span>`).join('') : (!isPlus && a.promo_checked_at ? `<span class="b">无优惠</span>` : '')}
               ${a.exported_at?`<span class="b warn">已导出×${a.export_count||1}</span>`:''}
-              ${a.recharge_status==='running'?`<span class="b warn">★充值中</span>`:''}
-              ${a.sms_status?`<span class="b ${a.sms_verified?'good':'purple'}">📱 ${esc(a.sms_status)}</span>`:(a.pushed_5015_at?`<span class="b blue">已推5015</span>`:'')}
+              ${a.recharge_status==='running'?`<span class="b warn">充值中</span>`:''}
+              ${cleanSms?`<span class="b ${a.sms_verified?'good':'purple'}">${esc(cleanSms)}</span>`:(a.pushed_5015_at?`<span class="b blue">已推5015</span>`:'')}
             </div>
-            ${a.note?`<div class="note-tag">📝 ${esc(a.note)}</div>`:''}
+            ${a.note?`<div class="note-tag">备注：${esc(a.note)}</div>`:''}
           </td>
           <td>${plusDateHtml}${costHtml}</td>
           <td>
             <span class="b ${stCls}">${esc(a.stage || a.status)}</span>
             ${a.message ? `<div class="email-sub" style="max-width:300px;word-break:break-word">${esc(a.message)}</div>` : ''}
-            ${a.recharge_message && a.recharge_status!=='success' ? `<div class="email-sub" style="max-width:300px;color:#fcd34d;word-break:break-word">★ ${esc(a.recharge_message)}</div>` : ''}
-            ${a.sms_detail ? `<div class="email-sub" style="max-width:300px;color:#93c5fd;word-break:break-word">📱 ${esc(a.sms_detail)}</div>` : ''}
+            ${a.recharge_message && a.recharge_status!=='success' ? `<div class="email-sub" style="max-width:300px;color:#fcd34d;word-break:break-word">${esc(a.recharge_message)}</div>` : ''}
+            ${a.sms_detail ? `<div class="email-sub" style="max-width:300px;color:#93c5fd;word-break:break-word">${esc(a.sms_detail)}</div>` : ''}
           </td>
           <td>
             <div class="row-actions">
-              <button type="button" class="good" onclick="runIds(['${esc(a.id)}'],'full')">🚀换绑</button>
-              <button type="button" onclick="runIds(['${esc(a.id)}'],'email_only')">✉换邮箱</button>
-              <button type="button" class="warn" onclick="runIds(['${esc(a.id)}'],'totp_only')">🔐换2FA</button>
-              <button type="button" onclick="runIds(['${esc(a.id)}'],'session_only')">🔑拿Session</button>
+              <button type="button" class="good" onclick="runIds(['${esc(a.id)}'],'full')">换绑</button>
+              <button type="button" onclick="runIds(['${esc(a.id)}'],'email_only')">换邮箱</button>
+              <button type="button" class="warn" onclick="runIds(['${esc(a.id)}'],'totp_only')">换2FA</button>
+              <button type="button" onclick="runIds(['${esc(a.id)}'],'session_only')">拿Session</button>
               <button type="button" onclick="openMaterial('${esc(a.id)}')">素材/2FA/日志</button>
-              ${a.has_session?`<button type="button" class="primary" onclick="openSession('${esc(a.id)}')">Session</button><button type="button" onclick="refreshSess1s('${esc(a.id)}')">⚡1s刷</button><button type="button" class="warn" onclick="probePromos(['${esc(a.id)}'])">🎁查优惠</button>`:''}
-              <button type="button" class="good" onclick="rechargePlusIds(['${esc(a.id)}'])">★半价开Plus</button>
-              <button type="button" class="primary" onclick="pushIds(['${esc(a.id)}'],'5015',{auto_submit:true})">📱送5015接码</button>
-              <button type="button" onclick="editNote('${esc(a.id)}')">📝备注</button>
+              ${a.has_session?`<button type="button" class="primary" onclick="openSession('${esc(a.id)}')">Session</button><button type="button" onclick="refreshSess1s('${esc(a.id)}')">1s刷</button><button type="button" class="warn" onclick="probePromos(['${esc(a.id)}'])">查优惠</button>`:''}
+              <button type="button" class="good" onclick="rechargePlusIds(['${esc(a.id)}'])">半价开Plus</button>
+              <button type="button" class="primary" onclick="pushIds(['${esc(a.id)}'],'5015',{auto_submit:true})">送5015接码</button>
+              <button type="button" onclick="editNote('${esc(a.id)}')">备注</button>
               <button type="button" class="danger" onclick="deleteOne('${esc(a.id)}','${esc(a.current_email)}')">删除</button>
             </div>
           </td>
