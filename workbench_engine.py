@@ -1276,7 +1276,7 @@ class PipelineWorkbenchEngine:
         self._recharge_stop.set()
         return self.recharge_status()
 
-    def start_recharge_plus(self, account_ids: list[str] | None = None) -> dict[str, Any]:
+    def start_recharge_plus(self, account_ids: list[str] | None = None, *, limit: int = 0) -> dict[str, Any]:
         with self._recharge_lock:
             if self._recharge_running:
                 raise RuntimeError("半价开 Plus 任务已在运行中")
@@ -1290,6 +1290,8 @@ class PipelineWorkbenchEngine:
                     and str(a.get("recharge_status") or "").lower() != "success"
                     and a.get("has_session")
                 ]
+            if limit and int(limit) > 0:
+                targets = targets[:int(limit)]
             if not targets:
                 raise RuntimeError("没有符合条件的待充半价账号（请先确保账号已拿 Session）")
             if self.db.cdk_counts()["available"] <= 0:

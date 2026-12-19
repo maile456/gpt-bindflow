@@ -180,7 +180,6 @@
     </div>
     <div class="tabs">
       <button type="button" class="tab active" data-tab="pipeline">流水线工作台</button>
-      <button type="button" class="tab" data-tab="plus">💎 半价开 Plus</button>
       <button type="button" class="tab" data-tab="pools">新邮箱库存池</button>
       <button type="button" class="tab" data-tab="settings">代理与系统设置</button>
     </div>
@@ -231,15 +230,19 @@
             <option value="icloud">换绑池：iCloud (0)</option>
             <option value="auto">换绑池：自动混用 (0)</option>
           </select>
-          <button type="button" class="good" id="btnRunFull">🚀 一键全流水线</button>
+          <button type="button" class="good" id="btnRunFull" title="按顺序执行：换绑邮箱 → 换 2FA → 拿 Session">🚀 换绑流水线(邮箱+2FA)</button>
           <button type="button" id="btnRunEmail">✉ 换绑邮箱</button>
           <button type="button" class="warn" id="btnRunTotp">🔐 换 2FA</button>
           <button type="button" id="btnRunSession">🔑 拿 Session</button>
           <button type="button" class="warn" id="btnProbePromos">🎁 查优惠</button>
-          <button type="button" class="danger" id="btnStop" hidden>⏹ 停止</button>
+          <button type="button" class="danger" id="btnStop" hidden>⏹ 停止换绑</button>
           <button type="button" class="warn" id="btnRetryFailed">🔁 重跑失败</button>
-          <button type="button" class="good" id="btnRechargePlus">💎 半价开Plus (CDK <span id="cntCdkAvail">0</span>)</button>
-          <button type="button" class="danger" id="btnStopRecharge" hidden>⏹ 停止充值</button>
+          <span style="display:inline-flex;align-items:center;gap:5px;padding:2px 6px;border-radius:10px;border:1px solid rgba(16,185,129,.35);background:rgba(16,185,129,.08)">
+            <input type="number" id="rechargeLimitInput" min="1" max="500" placeholder="全开" title="限制本次开通半价 Plus 的数量，留空为全部" style="width:62px;height:27px;padding:2px 7px;font-size:12px;text-align:center">
+            <button type="button" class="good" id="btnRechargePlus" style="padding:5px 10px">💎 开半价Plus</button>
+            <button type="button" id="btnOpenCdks" style="padding:5px 9px;font-size:12px">🎫 CDK (<span id="cntCdkAvail">0</span>)</button>
+            <button type="button" class="danger" id="btnStopRecharge" style="padding:5px 9px" hidden>⏹ 停充</button>
+          </span>
           <button type="button" class="primary" id="btnPush5015">📱 送5015接码</button>
           <button type="button" id="btnSync5015">🔄 同步接码</button>
           <button type="button" id="btnOpenExport">📤 导出 / 复制</button>
@@ -269,61 +272,6 @@
             <tbody id="accTbody">
               <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:32px">尚未导入账号，点击上方「＋ 导入账号」开始流水线</td></tr>
             </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 1.5: NATIVE HALF-PRICE PLUS & CDK POOL -->
-    <section id="panel-plus" hidden style="display:grid;gap:14px">
-      <details class="card pool-collapse">
-        <summary>
-          <div style="display:flex;align-items:center;gap:10px">
-            <h3 style="margin:0;font-size:15px">💎 半价 Plus CDK 卡密库</h3>
-            <span class="b good" id="cdkAvailBadge">可用 0 / 总 0</span>
-          </div>
-          <span class="toggle-hint"></span>
-        </summary>
-        <div class="pool-collapse-body">
-          <p style="margin:0 0 8px;color:var(--muted);font-size:12px">每行粘贴一张半价 Plus CDK 卡密（自动去重，充值时自动锁定并跳过失效卡密）</p>
-          <textarea id="impCdkText" style="min-height:130px" placeholder="粘贴 CDK 卡密，每行一条…"></textarea>
-          <div style="display:flex;gap:8px;margin-top:10px;justify-content:flex-end">
-            <button type="button" class="good" id="btnImpCdks">导入 CDK 卡密</button>
-          </div>
-        </div>
-      </details>
-
-      <div class="card">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
-          <div class="pills" style="margin:0">
-            <button type="button" class="pill-btn active" data-cdk-status="all">全部 CDK</button>
-            <button type="button" class="pill-btn" data-cdk-status="available">可用</button>
-            <button type="button" class="pill-btn" data-cdk-status="locked">使用中</button>
-            <button type="button" class="pill-btn" data-cdk-status="used">已使用</button>
-            <button type="button" class="pill-btn" data-cdk-status="invalid">已失效</button>
-          </div>
-          <span class="chip" id="rechargeProgBadge">充值空闲</span>
-        </div>
-        <div class="toolbar" style="margin-bottom:12px">
-          <button type="button" class="good" id="btnStartAllPlus">🚀 一键给全部半价号开 Plus</button>
-          <button type="button" class="primary" id="btnInspectCdks">⚡ 批量测活 CDK</button>
-          <button type="button" class="warn" id="btnClearUsedCdks">🧹 清理已用/失效</button>
-          <button type="button" class="danger" id="btnDeleteCdks">删除选中</button>
-          <input type="text" id="cdkSearchInput" class="search-box" placeholder="搜索 CDK / 绑定账号…">
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th style="width:36px"><input type="checkbox" id="chkAllCdks"></th>
-                <th>CDK 卡密</th>
-                <th>套餐 / 状态说明</th>
-                <th>绑定账号 / 订单</th>
-                <th>状态</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="cdkTbody"><tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">暂无 CDK 卡密，点击上方展开导入</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -592,6 +540,68 @@
     </div>
   </dialog>
 
+  <!-- CDK POOL DIALOG (5020-style modal, no separate tab) -->
+  <dialog id="dlgCdks" style="width:min(920px,calc(100vw - 20px))">
+    <div class="dlg-head">
+      <div style="display:flex;align-items:center;gap:10px">
+        <h3 style="margin:0">🎫 半价 Plus CDK 卡密库</h3>
+        <span class="b good" id="cdkAvailBadge">可用 0 / 总 0</span>
+        <span class="chip" id="rechargeProgBadge">充值空闲</span>
+      </div>
+      <button type="button" onclick="dlgCdks.close()">✕</button>
+    </div>
+    <div class="dlg-body">
+      <details class="card pool-collapse" style="background:rgba(7,13,25,.6)">
+        <summary>
+          <strong style="font-size:13.5px">＋ 批量导入半价 CDK 卡密</strong>
+          <span class="toggle-hint"></span>
+        </summary>
+        <div class="pool-collapse-body">
+          <textarea id="impCdkText" style="min-height:105px" placeholder="每行粘贴一张半价 Plus CDK 卡密（自动去重）…"></textarea>
+          <div style="display:flex;gap:8px;margin-top:8px;justify-content:flex-end">
+            <button type="button" class="good" id="btnImpCdks">确认导入 CDK</button>
+          </div>
+        </div>
+      </details>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div class="pills" style="margin:0">
+          <button type="button" class="pill-btn active" data-cdk-status="all">全部</button>
+          <button type="button" class="pill-btn" data-cdk-status="available">可用</button>
+          <button type="button" class="pill-btn" data-cdk-status="locked">使用中</button>
+          <button type="button" class="pill-btn" data-cdk-status="used">已使用</button>
+          <button type="button" class="pill-btn" data-cdk-status="invalid">已失效</button>
+        </div>
+        <div class="toolbar">
+          <button type="button" class="primary" id="btnInspectCdks">⚡ 测活</button>
+          <button type="button" class="warn" id="btnClearUsedCdks">🧹 清理已用/失效</button>
+          <button type="button" class="danger" id="btnDeleteCdks">删除选中</button>
+          <input type="text" id="cdkSearchInput" class="search-box" style="min-width:170px" placeholder="搜索 CDK / 账号…">
+        </div>
+      </div>
+
+      <div class="table-wrap" style="max-height:360px">
+        <table style="min-width:680px">
+          <thead>
+            <tr>
+              <th style="width:34px"><input type="checkbox" id="chkAllCdks"></th>
+              <th>CDK 卡密</th>
+              <th>套餐 / 说明</th>
+              <th>绑定账号 / 订单</th>
+              <th>状态</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="cdkTbody"><tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px">暂无 CDK 卡密</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="good" id="btnStartAllPlus">💎 立即开半价 Plus</button>
+      <button type="button" onclick="dlgCdks.close()">关闭</button>
+    </div>
+  </dialog>
+
   <!-- INBOX DIALOG -->
   <dialog id="dlgInbox">
     <div class="dlg-head"><h3 id="inboxTitle">📬 站内收件箱</h3><button type="button" onclick="dlgInbox.close()">✕</button></div>
@@ -636,10 +646,8 @@
         btn.classList.add('active');
         const tab = btn.dataset.tab;
         $('panel-pipeline').hidden = tab !== 'pipeline';
-        $('panel-plus').hidden = tab !== 'plus';
         $('panel-pools').hidden = tab !== 'pools';
         $('panel-settings').hidden = tab !== 'settings';
-        if(tab === 'plus') loadCdks();
         if(tab === 'pools') loadPools();
         if(tab === 'settings') loadSettings();
       };
@@ -741,7 +749,7 @@
           </td>
           <td>
             <div class="row-actions">
-              <button type="button" class="good" onclick="runIds(['${esc(a.id)}'],'full')">🚀全流水线</button>
+              <button type="button" class="good" onclick="runIds(['${esc(a.id)}'],'full')">🚀换绑</button>
               <button type="button" onclick="runIds(['${esc(a.id)}'],'email_only')">✉换邮箱</button>
               <button type="button" class="warn" onclick="runIds(['${esc(a.id)}'],'totp_only')">🔐换2FA</button>
               <button type="button" onclick="runIds(['${esc(a.id)}'],'session_only')">🔑拿Session</button>
@@ -837,14 +845,21 @@
         selectedIds.delete(id); toast('已删除'); refreshAll();
       }catch(e){ toast(e.message); }
     };
-    window.rechargePlusIds = async (ids) => {
+    window.rechargePlusIds = async (ids, limitVal=0) => {
       try{
-        const d = await api('/api/wb/recharge/start', {method:'POST', body:JSON.stringify({account_ids: ids && ids.length ? ids : []})});
-        toast(`已启动原生半价开 Plus（共 ${d.recharge?.total || 0} 个账号）`);
+        const lim = Number(limitVal || 0);
+        const body = {account_ids: ids && ids.length ? ids : []};
+        if(lim > 0) body.limit = lim;
+        const d = await api('/api/wb/recharge/start', {method:'POST', body:JSON.stringify(body)});
+        toast(`已启动半价开 Plus（共 ${d.recharge?.total || 0} 个账号）`);
         refreshAll();
       }catch(e){ toast('启动半价开 Plus 失败：' + e.message); }
     };
-    $('btnRechargePlus').onclick = () => rechargePlusIds(selOrAll());
+    $('btnRechargePlus').onclick = () => {
+      const lim = Number($('rechargeLimitInput')?.value || 0);
+      rechargePlusIds(selOrAll(), lim);
+    };
+    $('btnOpenCdks').onclick = () => { loadCdks(); $('dlgCdks').showModal(); };
     $('btnStopRecharge').onclick = async () => {
       await api('/api/wb/recharge/stop', {method:'POST'});
       toast('已发送停止充值信号'); refreshAll();

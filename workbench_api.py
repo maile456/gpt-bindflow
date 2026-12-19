@@ -894,7 +894,8 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
         ids = (payload or {}).get("account_ids")
         id_list = [str(x) for x in ids] if isinstance(ids, list) and ids else None
         try:
-            st = engine.start_recharge_plus(id_list)
+            lim = int((payload or {}).get("limit") or 0)
+            st = engine.start_recharge_plus(id_list, limit=lim)
             return {"ok": True, "recharge": st}
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e))
