@@ -140,6 +140,7 @@ class WorkbenchDB:
                     ("accounts", "sms_cost_usd REAL DEFAULT 0"),
                     ("accounts", "sms_cost_cny REAL DEFAULT 0"),
                     ("accounts", "sms_verified INTEGER DEFAULT 0"),
+                    ("accounts", "sms_detail TEXT DEFAULT ''"),
                 ):
                     try:
                         conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_def}")

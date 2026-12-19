@@ -228,7 +228,7 @@
             <button type="button" class="pill-btn" data-filter="sms_pending">待接码 (<span id="pillSmsPend">0</span>)</button>
             <button type="button" class="pill-btn" data-filter="sms_done">已接码 (<span id="pillSmsDone">0</span>)</button>
           </div>
-          <span class="chip" id="costSummaryChip" title="开通成本 + 接码成本合计">💰 成本：开通 ¥0 · 接码 ¥0 · 均摊 ¥0/号</span>
+          <span class="chip" id="costSummaryChip" title="5015 接码总成本">接码总成本：$0.00 (¥0.00) · 均摊 ¥0.00/号</span>
         </div>
 
         <div class="toolbar">
@@ -247,7 +247,7 @@
           <button type="button" class="warn" id="btnRetryFailed">🔁 重跑失败</button>
           <span style="display:inline-flex;align-items:center;gap:5px;padding:2px 6px;border-radius:10px;border:1px solid rgba(16,185,129,.35);background:rgba(16,185,129,.08)">
             <input type="number" id="rechargeLimitInput" min="1" max="500" placeholder="全开" title="限制本次开通半价 Plus 的数量，留空为全部" style="width:62px;height:27px;padding:2px 7px;font-size:12px;text-align:center">
-            <button type="button" class="good" id="btnRechargePlus" style="padding:5px 10px">💎 开半价Plus</button>
+            <button type="button" class="good" id="btnRechargePlus" style="padding:5px 10px">★ 开半价Plus</button>
             <button type="button" id="btnOpenCdks" style="padding:5px 9px;font-size:12px">🎫 CDK (<span id="cntCdkAvail">0</span>)</button>
             <button type="button" class="danger" id="btnStopRecharge" style="padding:5px 9px" hidden>⏹ 停充</button>
           </span>
@@ -272,7 +272,7 @@
               <tr>
                 <th style="width:36px"><input type="checkbox" id="chkAll"></th>
                 <th>当前邮箱 / 资产标签</th>
-                <th>Plus 到期 / 成本</th>
+                <th>Plus 到期 / 接码成本</th>
                 <th>状态 / 流水线进度</th>
                 <th>操作</th>
               </tr>
@@ -416,10 +416,9 @@
         <div class="two-col">
           <div class="cfg-box">
             <div style="display:flex;justify-content:space-between;align-items:center">
-              <strong style="font-size:13.5px;color:#4ade80">💎 原生半价开 Plus 充值接口 (PH5)</strong>
+              <strong style="font-size:13.5px;color:#4ade80">★ 原生半价开 Plus 充值接口 (PH5)</strong>
             </div>
             <label class="cfg-field">充值接口地址（默认 https://maile123.bond）<input type="text" id="cfgPh5Base" placeholder="https://maile123.bond"></label>
-            <label class="cfg-field">单张半价 CDK 成本（¥人民币，用于自动核算单号成本）<input type="number" id="cfgCdkCost" min="0" step="0.5" placeholder="例如 70"></label>
             <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#4ade80"><input type="checkbox" id="cfgAuto5015AfterPlus"> 充完 Plus 后自动推送到 5015 接码队列</label>
           </div>
           <div class="cfg-box">
@@ -606,7 +605,7 @@
       </div>
     </div>
     <div class="dlg-foot">
-      <button type="button" class="good" id="btnStartAllPlus">💎 立即开半价 Plus</button>
+      <button type="button" class="good" id="btnStartAllPlus">★ 立即开半价 Plus</button>
       <button type="button" onclick="dlgCdks.close()">关闭</button>
     </div>
   </dialog>
@@ -692,10 +691,10 @@
       if($('pillSmsPend')) $('pillSmsPend').textContent = c.sms_pending ?? 0;
       if($('pillSmsDone')) $('pillSmsDone').textContent = c.sms_done ?? 0;
       if($('costSummaryChip')){
-        const tp = Number(c.total_plus_cny || 0).toFixed(2);
-        const ts = Number(c.total_sms_cny || 0).toFixed(2);
-        const avg = Number(c.avg_cost_cny || 0).toFixed(2);
-        $('costSummaryChip').textContent = `💰 开通 ¥${tp} · 接码 ¥${ts} · 均摊 ¥${avg}/号`;
+        const su = Number(c.total_sms_usd || 0).toFixed(2);
+        const sc = Number(c.total_sms_cny || 0).toFixed(2);
+        const avg = Number(c.avg_sms_cny || 0).toFixed(2);
+        $('costSummaryChip').textContent = `接码总成本：$${su} (¥${sc}) · 均摊 ¥${avg}/号`;
       }
       if($('cntCdkAvail')) $('cntCdkAvail').textContent = cdks.available || 0;
       if($('cdkAvailBadge')) $('cdkAvailBadge').textContent = `可用 ${cdks.available||0} / 总 ${cdks.total||0}`;
@@ -739,18 +738,13 @@
         const stCls = a.status === 'success' ? 'good' : (a.status === 'failed' ? 'bad' : (a.status === 'running' ? 'warn' : ''));
         const origNote = (a.source_email && a.source_email !== a.current_email) ? `<div class="email-sub">原邮箱: ${esc(a.source_email)}</div>` : '';
         const isPlus = String(a.plan_type || '').toLowerCase() === 'plus' || a.recharge_status === 'success';
-        const pCost = Number(a.eff_plus_cost_cny || 0);
-        const sCost = Number(a.eff_sms_cost_cny || 0);
+        const sCost = Number(a.eff_sms_cost_cny || a.sms_cost_cny || 0);
         const sUsd = Number(a.sms_cost_usd || 0);
-        const tCost = Number(a.eff_total_cost_cny || 0);
-        const costParts = [];
-        if(pCost > 0) costParts.push(`开通 ¥${pCost.toFixed(2)}`);
-        if(sCost > 0 || sUsd > 0) costParts.push(`接码 ${sUsd > 0 ? `$${sUsd.toFixed(2)}/` : ''}¥${sCost.toFixed(2)}`);
-        const costHtml = costParts.length
-          ? `<div class="email-sub" style="color:#fcd34d">${esc(costParts.join(' · '))}${costParts.length > 1 ? ` · <b>合计 ¥${tCost.toFixed(2)}</b>` : ''}</div>`
-          : (isPlus ? `<div class="email-sub">在设置中填写 CDK 单价显示成本</div>` : '');
+        const costHtml = (sCost > 0 || sUsd > 0)
+          ? `<div class="email-sub" style="color:#fcd34d">接码成本：${sUsd > 0 ? `$${sUsd.toFixed(2)} ` : ''}(¥${sCost.toFixed(2)})</div>`
+          : '';
         const plusDateHtml = isPlus
-          ? `<div style="font-weight:700;color:#c084fc">💎 Plus${a.plus_active_until ? ` · 至 ${esc(a.plus_active_until)}` : ' 已开通'}</div>`
+          ? `<div style="font-weight:700;color:#c084fc">★ Plus${a.plus_active_until ? ` · 至 ${esc(a.plus_active_until)}` : ' 已开通'}</div>`
           : `<div style="font-size:12px;color:${a.has_target?'#cbd5e1':'#64748b'}">${a.target_email ? `目标: ${esc(a.target_email)}` : '未配对新邮箱'}</div>`;
         return `<tr>
           <td><input type="checkbox" class="row-chk" data-id="${esc(a.id)}" ${chk}></td>
@@ -761,10 +755,10 @@
               <span class="b ${a.email_rebound?'good':''}">${a.email_rebound?'已换绑邮箱':'未换绑'}</span>
               <span class="b ${a.totp_rebound?'good':''}">${a.totp_rebound?'已换2FA':'原2FA'}</span>
               <span class="b ${a.has_session?'blue':''}">${a.has_session?'Session就绪':'无Session'}</span>
-              ${isPlus ? `<span class="b purple">💎 PLUS</span>` : (a.plan_type?`<span class="b">${esc(a.plan_type.toUpperCase())}</span>`:'')}
+              ${isPlus ? `<span class="b purple">★ PLUS</span>` : (a.plan_type?`<span class="b">${esc(a.plan_type.toUpperCase())}</span>`:'')}
               ${!isPlus && (a.promos && a.promos.length) ? a.promos.map(p => `<span class="b warn" title="活动ID: ${esc(p.campaign_id||'-')}">🎁 ${esc(p.label)}</span>`).join('') : (!isPlus && a.promo_checked_at ? `<span class="b">无优惠</span>` : '')}
               ${a.exported_at?`<span class="b warn">已导出×${a.export_count||1}</span>`:''}
-              ${a.recharge_status==='running'?`<span class="b warn">💎充值中</span>`:''}
+              ${a.recharge_status==='running'?`<span class="b warn">★充值中</span>`:''}
               ${a.sms_status?`<span class="b ${a.sms_verified?'good':'purple'}">📱 ${esc(a.sms_status)}</span>`:(a.pushed_5015_at?`<span class="b blue">已推5015</span>`:'')}
             </div>
             ${a.note?`<div class="note-tag">📝 ${esc(a.note)}</div>`:''}
@@ -773,7 +767,8 @@
           <td>
             <span class="b ${stCls}">${esc(a.stage || a.status)}</span>
             ${a.message ? `<div class="email-sub" style="max-width:300px;word-break:break-word">${esc(a.message)}</div>` : ''}
-            ${a.recharge_message && a.recharge_status!=='success' ? `<div class="email-sub" style="max-width:300px;color:#fcd34d;word-break:break-word">💎 ${esc(a.recharge_message)}</div>` : ''}
+            ${a.recharge_message && a.recharge_status!=='success' ? `<div class="email-sub" style="max-width:300px;color:#fcd34d;word-break:break-word">★ ${esc(a.recharge_message)}</div>` : ''}
+            ${a.sms_detail ? `<div class="email-sub" style="max-width:300px;color:#93c5fd;word-break:break-word">📱 ${esc(a.sms_detail)}</div>` : ''}
           </td>
           <td>
             <div class="row-actions">
@@ -783,7 +778,7 @@
               <button type="button" onclick="runIds(['${esc(a.id)}'],'session_only')">🔑拿Session</button>
               <button type="button" onclick="openMaterial('${esc(a.id)}')">素材/2FA/日志</button>
               ${a.has_session?`<button type="button" class="primary" onclick="openSession('${esc(a.id)}')">Session</button><button type="button" onclick="refreshSess1s('${esc(a.id)}')">⚡1s刷</button><button type="button" class="warn" onclick="probePromos(['${esc(a.id)}'])">🎁查优惠</button>`:''}
-              <button type="button" class="good" onclick="rechargePlusIds(['${esc(a.id)}'])">💎半价开Plus</button>
+              <button type="button" class="good" onclick="rechargePlusIds(['${esc(a.id)}'])">★半价开Plus</button>
               <button type="button" class="primary" onclick="pushIds(['${esc(a.id)}'],'5015',{auto_submit:true})">📱送5015接码</button>
               <button type="button" onclick="editNote('${esc(a.id)}')">📝备注</button>
               <button type="button" class="danger" onclick="deleteOne('${esc(a.id)}','${esc(a.current_email)}')">删除</button>
@@ -802,12 +797,19 @@
       loadAccounts();
     };
 
+    let lastAutoSmsSync = 0;
     async function refreshAll(){
       try{
         const running = await loadOverview();
         await loadAccounts();
+        // Auto-sync 5015 live progress & logs every 5s when any account is queued/running SMS
+        const hasActiveSms = accountsCache.some(a => a.pushed_5015_at && !a.sms_verified && !String(a.sms_status||'').includes('失败'));
+        if(hasActiveSms && Date.now() - lastAutoSmsSync > 5000){
+          lastAutoSmsSync = Date.now();
+          api('/api/wb/link/sync-5015', {method:'POST'}).then(() => { loadOverview(); loadAccounts(); }).catch(()=>{});
+        }
         clearTimeout(pollTimer);
-        pollTimer = setTimeout(refreshAll, running ? 2000 : 8000);
+        pollTimer = setTimeout(refreshAll, (running || hasActiveSms) ? 3000 : 8000);
       }catch(_){}
     }
 

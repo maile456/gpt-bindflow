@@ -1156,12 +1156,20 @@ class PipelineWorkbenchEngine:
                 lbl = f"✅ 已接码 ({phone})"
             usd = float(cinfo.get("sms_cost_usd") or info.get("sms_cost_usd") or 0.0)
             cny = float(cinfo.get("sms_cost_cny") or info.get("sms_cost_cny") or (round(usd * 7.25, 2) if usd > 0 else 0.0))
-            upd_fields: dict[str, Any] = {"sms_status": lbl, "sms_verified": 1 if is_done else 0}
+            rtask = info.get("recent_task") if isinstance(info.get("recent_task"), dict) else (cinfo.get("recent_task") if isinstance(cinfo.get("recent_task"), dict) else {})
+            rt_stage = str(rtask.get("stage") or rtask.get("status") or info.get("stage") or "").strip()
+            rt_msg = str(rtask.get("message") or rtask.get("error") or info.get("message") or info.get("error") or "").strip()
+            detail_parts = [x for x in (rt_stage, rt_msg) if x and x.lower() not in {"idle", "none"}]
+            sms_detail = " · ".join(detail_parts)[:220] if detail_parts else lbl
+            upd_fields: dict[str, Any] = {"sms_status": lbl, "sms_verified": 1 if is_done else 0, "sms_detail": sms_detail}
             if usd > 0:
                 upd_fields["sms_cost_usd"] = round(usd, 4)
             if cny > 0:
                 upd_fields["sms_cost_cny"] = round(cny, 2)
+            prev_detail = str(a.get("sms_detail") or "")
             self.db.update_account(a["id"], **upd_fields)
+            if sms_detail and sms_detail != prev_detail:
+                self.db.append_log(a["id"], f"[5015接码] {sms_detail}")
             updated += 1
             if is_done:
                 verified_cnt += 1

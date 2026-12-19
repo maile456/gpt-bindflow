@@ -150,7 +150,9 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
         unit_cost_cfg = float(cfg.get("cdk_unit_cost_cny") or 0.0)
         st_counts = {"stage_prep": 0, "stage_eligible": 0, "stage_plus_sms": 0, "stage_ship_ready": 0, "stage_ineligible": 0, "stage_failed": 0}
         total_plus_cny = 0.0
+        total_sms_usd = 0.0
         total_sms_cny = 0.0
+        sms_cost_cnt = 0
         plus_cnt = 0
         for a in accs:
             sk = _classify_stage(a)
@@ -160,7 +162,12 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 plus_cnt += 1
                 pc = float(a.get("plus_cost_cny") or 0.0) or unit_cost_cfg
                 total_plus_cny += pc
-            total_sms_cny += float(a.get("sms_cost_cny") or 0.0)
+            sc_i = float(a.get("sms_cost_cny") or 0.0)
+            su_i = float(a.get("sms_cost_usd") or 0.0)
+            total_sms_cny += sc_i
+            total_sms_usd += su_i
+            if sc_i > 0 or su_i > 0:
+                sms_cost_cnt += 1
         ship_ready_unexported = sum(1 for a in accs if _classify_stage(a) == "stage_ship_ready" and not a.get("exported_at"))
         unexported_all = ship_ready_unexported
         plus_unexported = sum(1 for a in accs if _classify_stage(a) in {"stage_plus_sms", "stage_ship_ready"} and not a.get("exported_at"))
@@ -179,7 +186,9 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 "plus_unexported": plus_unexported,
                 "ship_ready_unexported": ship_ready_unexported,
                 "total_plus_cny": round(total_plus_cny, 2),
+                "total_sms_usd": round(total_sms_usd, 2),
                 "total_sms_cny": round(total_sms_cny, 2),
+                "avg_sms_cny": round(total_sms_cny / sms_cost_cnt, 2) if sms_cost_cnt > 0 else 0.0,
                 "total_cost_cny": round(total_plus_cny + total_sms_cny, 2),
                 "avg_cost_cny": round((total_plus_cny + total_sms_cny) / plus_cnt, 2) if plus_cnt > 0 else 0.0,
                 "sms_done": sms_done,
