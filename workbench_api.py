@@ -71,6 +71,29 @@ def _parse_target_lines(text: str) -> list[dict[str, str]]:
     return out
 
 
+
+def _format_delivery_line(acc: dict[str, Any]) -> str:
+    """Format account delivery line:
+    - Outlook target: new_email----gpt_password----2fa----mail_password----client_id----refresh_token
+    - URL target (iCloud etc.): new_email----gpt_password----2fa----code_url
+    - No target: new_email----gpt_password----2fa
+    """
+    base = f"{acc['current_email']}----{acc['password']}----{acc['totp_secret']}"
+    cu = str(acc.get("target_code_url") or "").strip()
+    if not cu:
+        return base
+    if cu.startswith("outlook://"):
+        try:
+            oc = json.loads(cu[len("outlook://"):])
+            mpw = str(oc.get("password") or "").strip()
+            cid = str(oc.get("client_id") or "").strip()
+            rt = str(oc.get("refresh_token") or "").strip()
+            return f"{base}----{mpw}----{cid}----{rt}"
+        except Exception:
+            return base
+    return f"{base}----{cu}"
+
+
 def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, chain_mgr: Any = None) -> APIRouter:
     router = APIRouter(prefix="/api/wb", tags=["workbench"])
 
@@ -213,7 +236,7 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
         except Exception:
             logs = []
         cred_line = f"{acc['current_email']}----{acc['password']}----{acc['totp_secret']}"
-        full_line = f"{cred_line}----{acc['target_code_url']}" if acc.get("target_code_url") else cred_line
+        full_line = _format_delivery_line(acc)
         return {
             "ok": True,
             "account": {
@@ -265,9 +288,8 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
             if fmt == "credentials":
                 lines.append(f"{a['current_email']}----{a['password']}----{a['totp_secret']}")
                 exported_ids.append(a["id"])
-            elif fmt == "full_with_url":
-                base = f"{a['current_email']}----{a['password']}----{a['totp_secret']}"
-                lines.append(f"{base}----{a['target_code_url']}" if a.get("target_code_url") else base)
+            elif fmt in {"full_with_url", "full_delivery"}:
+                lines.append(_format_delivery_line(a))
                 exported_ids.append(a["id"])
             elif fmt == "access_token":
                 if a.get("access_token"):

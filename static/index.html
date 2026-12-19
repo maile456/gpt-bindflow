@@ -486,8 +486,8 @@
         <div style="text-align:right;font-size:12px;color:#93c5fd">剩余 <b id="matTotpRem">30</b>s</div>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:8px">
-        <button type="button" class="primary" id="btnCopyCred">复制 新邮箱----密码----2FA</button>
-        <button type="button" id="btnCopyFull">复制 含取码URL</button>
+        <button type="button" class="primary" id="btnCopyFull">复制 完整发货六段式</button>
+        <button type="button" id="btnCopyCred">复制 新邮箱----密码----2FA</button>
         <button type="button" class="good" id="btnCopySessFromMat">复制 完整 Session JSON</button>
         <button type="button" id="btnCopyAT">复制 access_token</button>
       </div>
@@ -521,8 +521,8 @@
       <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
         <label style="display:grid;gap:4px;font-size:12px;color:var(--muted)">导出格式
           <select id="expFmt">
-            <option value="credentials">新邮箱----密码----新2FA（推荐）</option>
-            <option value="full_with_url">新邮箱----密码----新2FA----取码URL</option>
+            <option value="full_with_url">完整发货：新邮箱----密码----2FA----邮箱密码----client_id----refresh_token（推荐）</option>
+            <option value="credentials">精简三段：新邮箱----密码----新2FA</option>
             <option value="session_json">完整 Web Session JSON（每行一条）</option>
             <option value="session_token">仅 sessionToken（每行一条）</option>
             <option value="access_token">仅 accessToken（每行一条）</option>
