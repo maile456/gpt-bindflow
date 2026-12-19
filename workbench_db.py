@@ -141,6 +141,8 @@ class WorkbenchDB:
                     ("accounts", "sms_cost_cny REAL DEFAULT 0"),
                     ("accounts", "sms_verified INTEGER DEFAULT 0"),
                     ("accounts", "sms_detail TEXT DEFAULT ''"),
+                    ("accounts", "codex_json TEXT DEFAULT ''"),
+                    ("accounts", "codex_ready INTEGER DEFAULT 0"),
                 ):
                     try:
                         conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_def}")
@@ -299,8 +301,9 @@ class WorkbenchDB:
                 d["promos"] = []
             if not include_secrets:
                 d["has_session"] = bool(d.get("session_ready") or d.get("session_json") or d.get("session_token"))
+                d["has_codex"] = bool(d.get("codex_ready") or d.get("codex_json"))
                 d["has_target"] = bool(d.get("target_email") and d.get("target_code_url"))
-                for sec_k in ("password", "totp_secret", "old_totp_secret", "session_json", "session_token", "access_token", "target_code_url", "logs_json"):
+                for sec_k in ("password", "totp_secret", "old_totp_secret", "session_json", "session_token", "access_token", "target_code_url", "logs_json", "codex_json"):
                     d.pop(sec_k, None)
             out.append(d)
         return out

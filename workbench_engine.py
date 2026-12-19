@@ -1166,6 +1166,33 @@ class PipelineWorkbenchEngine:
                 upd_fields["sms_cost_usd"] = round(usd, 4)
             if cny > 0:
                 upd_fields["sms_cost_cny"] = round(cny, 2)
+            # Sync Codex OAuth credential JSON from 5015 codex_accounts folder
+            try:
+                codex_dir = Path("/opt/codex-auto-sms-receiver/data/codex_accounts")
+                if codex_dir.is_dir():
+                    cands = [
+                        codex_dir / f"codex-{el}-plus.json",
+                        codex_dir / f"codex-{el}-pro.json",
+                        codex_dir / f"codex-{el}-free.json",
+                        codex_dir / f"codex-{el}.json",
+                    ]
+                    hit_f = next((f for f in cands if f.is_file()), None)
+                    if hit_f is None:
+                        matches = sorted(codex_dir.glob(f"*{el}*.json"), key=lambda x: x.stat().st_mtime, reverse=True)
+                        hit_f = matches[0] if matches else None
+                    if hit_f is not None:
+                        raw_cj = hit_f.read_text(encoding="utf-8", errors="replace").strip()
+                        if raw_cj.startswith("{"):
+                            upd_fields["codex_json"] = raw_cj
+                            upd_fields["codex_ready"] = 1
+                            try:
+                                cobj = json.loads(raw_cj)
+                                if cobj.get("subscription_active_until"):
+                                    upd_fields["plus_active_until"] = str(cobj["subscription_active_until"])[:10]
+                            except Exception:
+                                pass
+            except Exception:
+                pass
             prev_detail = str(a.get("sms_detail") or "")
             self.db.update_account(a["id"], **upd_fields)
             if sms_detail and sms_detail != prev_detail:

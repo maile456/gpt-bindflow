@@ -359,6 +359,7 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 "credential_line": cred_line,
                 "full_line": full_line,
                 "session_json": acc.get("session_json") or "",
+                "codex_json": acc.get("codex_json") or "",
                 "session_token": acc.get("session_token") or "",
                 "access_token": acc.get("access_token") or "",
                 "logs": logs,
@@ -400,6 +401,10 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
             elif fmt == "session_json":
                 if a.get("session_json"):
                     lines.append(a["session_json"])
+                    exported_ids.append(a["id"])
+            elif fmt == "codex_json":
+                if a.get("codex_json"):
+                    lines.append(" ".join(a["codex_json"].split()))
                     exported_ids.append(a["id"])
         if mark_exported and exported_ids:
             db.mark_exported(exported_ids, exported=True)
@@ -946,6 +951,20 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
     @router.post("/recharge/stop")
     def stop_recharge_plus():
         return {"ok": True, "recharge": engine.stop_recharge_plus()}
+
+    @router.get("/accounts/{account_id}/codex-download")
+    def download_codex_cred(account_id: str):
+        acc = db.get_account(account_id)
+        if not acc or not acc.get("codex_json"):
+            raise HTTPException(status_code=404, detail="该账号暂无 Codex 凭证，请先点「同步接码」")
+        em = str(acc.get("current_email") or account_id).strip().lower()
+        plan = str(acc.get("plan_type") or "plus").strip().lower() or "plus"
+        fname = f"codex-{em}-{plan}.json"
+        return Response(
+            content=str(acc["codex_json"]).encode("utf-8"),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
 
     return router
 

@@ -512,6 +512,8 @@
         <button type="button" class="primary" id="btnCopyFull">复制 完整发货六段式</button>
         <button type="button" id="btnCopyCred">复制 新邮箱----密码----2FA</button>
         <button type="button" class="good" id="btnCopySessFromMat">复制 完整 Session JSON</button>
+        <button type="button" class="primary" id="btnCopyCodexFromMat">复制 Codex 凭证 JSON</button>
+        <button type="button" id="btnDlCodexFromMat">下载 Codex .json</button>
         <button type="button" id="btnCopyAT">复制 access_token</button>
       </div>
       <div id="matMeta" style="font-size:12px;color:var(--muted);display:grid;gap:4px"></div>
@@ -547,6 +549,7 @@
             <option value="full_with_url">完整发货：新邮箱----密码----2FA----邮箱密码----client_id----refresh_token（推荐）</option>
             <option value="credentials">精简三段：新邮箱----密码----新2FA</option>
             <option value="session_json">完整 Web Session JSON（每行一条）</option>
+            <option value="codex_json">Codex OAuth 凭证 JSON（从 5015 同步，每行一条）</option>
             <option value="session_token">仅 sessionToken（每行一条）</option>
             <option value="access_token">仅 accessToken（每行一条）</option>
           </select>
@@ -759,6 +762,13 @@
         await copyText(d.account?.full_line || d.account?.credential_line, '六段式账密');
       }catch(e){ toast(e.message); }
     };
+    window.copyRowCodex = async (id) => {
+      try{
+        const d = await api(`/api/wb/accounts/${encodeURIComponent(id)}/material`);
+        if(!d.account?.codex_json) return toast('该账号暂无 Codex 凭证，请先点「同步接码」');
+        await copyText(d.account.codex_json, 'Codex 凭证 JSON');
+      }catch(e){ toast(e.message); }
+    };
     window.openRowMenu = (ev, id) => {
       ev.stopPropagation();
       const a = accountsCache.find(x => x.id === id);
@@ -774,6 +784,8 @@
         `<div class="ctx-sep"></div>`,
         `<button type="button" onclick="closeRowMenu();rechargePlusIds(['${esc(id)}'])">开半价 Plus</button>`,
         `<button type="button" onclick="closeRowMenu();pushIds(['${esc(id)}'],'5015',{auto_submit:true})">送 5015 接码</button>`,
+        a.has_codex ? `<button type="button" onclick="closeRowMenu();copyRowCodex('${esc(id)}')">复制 Codex 凭证 JSON</button>` : '',
+        a.has_codex ? `<button type="button" onclick="closeRowMenu();window.open('/api/wb/accounts/${encodeURIComponent(id)}/codex-download','_blank')">下载 Codex .json</button>` : '',
         `<button type="button" onclick="closeRowMenu();editNote('${esc(id)}')">编辑备注</button>`,
         `<div class="ctx-sep"></div>`,
         `<button type="button" class="danger-item" onclick="closeRowMenu();deleteOne('${esc(id)}','${esc(a.current_email)}')">删除账号</button>`,
@@ -868,6 +880,7 @@
               ${a.exported_at ? `<span class="b blue">已导 ×${a.export_count||1}</span>` : ''}
               ${isPlus ? `<span class="b good">已充 Plus</span>` : ''}
               ${cleanSms ? `<span class="b ${a.sms_verified?'good':'purple'}">${esc(cleanSms)}</span>` : ''}
+              ${a.has_codex ? `<span class="b blue" style="cursor:pointer" title="点击复制 Codex 凭证 JSON" onclick="copyRowCodex('${esc(a.id)}')">Codex凭证</span>` : ''}
               <button type="button" class="note-inline" onclick="editNote('${esc(a.id)}')">${a.note ? esc(a.note) : '+备注'}</button>
             </div>
           </td>
@@ -1059,6 +1072,11 @@
     $('btnCopyCred').onclick = () => copyText(activeMaterial?.credential_line, '账号----密码----2FA');
     $('btnCopyFull').onclick = () => copyText(activeMaterial?.full_line, '完整素材');
     $('btnCopySessFromMat').onclick = () => copyText(activeMaterial?.session_json, '完整 Session JSON');
+    $('btnCopyCodexFromMat').onclick = () => copyText(activeMaterial?.codex_json, 'Codex 凭证 JSON');
+    $('btnDlCodexFromMat').onclick = () => {
+      if(!activeMaterial?.codex_json) return toast('暂无 Codex 凭证');
+      window.open(`/api/wb/accounts/${encodeURIComponent(activeMaterial.id)}/codex-download`, '_blank');
+    };
     $('btnCopyAT').onclick = () => copyText(activeMaterial?.access_token, 'access_token');
 
     window.openSession = async (id) => {
