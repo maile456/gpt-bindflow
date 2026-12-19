@@ -119,12 +119,25 @@
     .b{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:700;background:rgba(148,163,184,.14);color:#cbd5e1}
     .b.good{background:rgba(34,197,94,.16);color:#4ade80}
     .b.blue{background:rgba(59,130,246,.18);color:#93c5fd}
-    .b.purple{background:rgba(168,85,247,.18);color:#d8b4fe}
-    .b.plus-pill{background:linear-gradient(135deg,rgba(16,185,129,.22),rgba(59,130,246,.22));border:1px solid rgba(52,211,153,.45);color:#6ee7b7;letter-spacing:.04em}
+    .b.purple{background:rgba(168,85,247,.22);color:#d8b4fe;border:1px solid rgba(168,85,247,.32);border-radius:6px}
+    .b.plus-pill{background:rgba(168,85,247,.22);color:#e9d5ff;border:1px solid rgba(192,132,252,.38);border-radius:6px;padding:2px 8px;font-size:11px;letter-spacing:.03em}
     .b.warn{background:rgba(245,158,11,.16);color:#fcd34d}
     .b.bad{background:rgba(239,68,68,.16);color:#fca5a5}
-    .row-actions{display:flex;flex-wrap:wrap;gap:5px}
-    .row-actions button{padding:5px 9px;font-size:11.5px}
+    .copy-mini{background:transparent;border:0;padding:1px 6px;font-size:11px;color:#94a3b8;cursor:pointer;border-radius:5px}
+    .copy-mini:hover{background:rgba(148,163,184,.16);color:#fff}
+    .note-inline{background:transparent;border:0;padding:2px 5px;font-size:11px;color:#64748b;cursor:pointer}
+    .note-inline:hover{color:#fcd34d}
+    .row-actions{display:flex;align-items:center;gap:6px;white-space:nowrap}
+    .row-actions button{padding:5px 10px;font-size:12px;border-radius:7px}
+    .btn-more{padding:5px 8px!important;background:transparent!important;border-color:transparent!important;color:#94a3b8!important;font-size:15px!important;line-height:1}
+    .btn-more:hover{background:var(--surface-2)!important;color:#fff!important}
+    .ctx-menu{position:fixed;z-index:200;min-width:155px;padding:5px;border-radius:10px;background:#0f172a;border:1px solid var(--border-strong);box-shadow:0 16px 40px rgba(0,0,0,.65);display:none;flex-direction:column;gap:2px}
+    .ctx-menu.open{display:flex}
+    .ctx-menu button{width:100%;text-align:left;background:transparent;border:0;padding:7px 10px;border-radius:7px;font-size:12.5px;font-weight:500;color:#e2e8f0}
+    .ctx-menu button:hover{background:rgba(59,130,246,.16);color:#fff}
+    .ctx-menu button.danger-item{color:#fca5a5}
+    .ctx-menu button.danger-item:hover{background:rgba(239,68,68,.16)}
+    .ctx-sep{height:1px;background:var(--border);margin:3px 6px}
 
     /* Dialogs */
     dialog{
@@ -271,15 +284,16 @@
           <table>
             <thead>
               <tr>
-                <th style="width:36px"><input type="checkbox" id="chkAll"></th>
-                <th>当前邮箱 / 资产标签</th>
-                <th>Plus 到期 / 接码成本</th>
-                <th>状态 / 流水线进度</th>
+                <th style="width:34px"><input type="checkbox" id="chkAll"></th>
+                <th>账号</th>
+                <th>套餐 / 有效期</th>
+                <th>状态 / CDK</th>
+                <th>更新时间</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody id="accTbody">
-              <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:32px">尚未导入账号，点击上方「＋ 导入账号」开始流水线</td></tr>
+              <tr><td colspan="6" style="text-align:center;color:var(--muted);padding:32px">尚未导入账号，点击上方「＋ 导入账号」开始流水线</td></tr>
             </tbody>
           </table>
         </div>
@@ -630,6 +644,7 @@
     </div>
   </dialog>
 
+  <div id="rowCtxMenu" class="ctx-menu"></div>
   <div id="toast"></div>
 
   <script>
@@ -725,65 +740,147 @@
       return anyRun;
     }
 
+    function daysLeft(isoStr){
+      if(!isoStr) return null;
+      const t = Date.parse(isoStr);
+      if(isNaN(t)) return null;
+      return Math.max(0, Math.ceil((t - Date.now()) / 86400000));
+    }
+    function fmtTime(isoStr){
+      if(!isoStr) return '-';
+      const d = new Date(isoStr);
+      if(isNaN(d.getTime())) return String(isoStr).slice(0, 19);
+      const p = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    }
+    window.copyRowDelivery = async (id) => {
+      try{
+        const d = await api(`/api/wb/accounts/${encodeURIComponent(id)}/material`);
+        await copyText(d.account?.full_line || d.account?.credential_line, '六段式账密');
+      }catch(e){ toast(e.message); }
+    };
+    window.openRowMenu = (ev, id) => {
+      ev.stopPropagation();
+      const a = accountsCache.find(x => x.id === id);
+      if(!a) return;
+      const m = $('rowCtxMenu');
+      const items = [
+        `<button type="button" onclick="closeRowMenu();runIds(['${esc(id)}'],'full')">换绑流水线 (邮箱+2FA)</button>`,
+        `<button type="button" onclick="closeRowMenu();runIds(['${esc(id)}'],'email_only')">仅换绑邮箱</button>`,
+        `<button type="button" onclick="closeRowMenu();runIds(['${esc(id)}'],'totp_only')">仅换 2FA</button>`,
+        `<button type="button" onclick="closeRowMenu();runIds(['${esc(id)}'],'session_only')">重新拿 Session</button>`,
+        a.has_session ? `<button type="button" onclick="closeRowMenu();refreshSess1s('${esc(id)}')">1s 刷新 Session</button>` : '',
+        a.has_session ? `<button type="button" onclick="closeRowMenu();probePromos(['${esc(id)}'])">探查优惠计划</button>` : '',
+        `<div class="ctx-sep"></div>`,
+        `<button type="button" onclick="closeRowMenu();rechargePlusIds(['${esc(id)}'])">开半价 Plus</button>`,
+        `<button type="button" onclick="closeRowMenu();pushIds(['${esc(id)}'],'5015',{auto_submit:true})">送 5015 接码</button>`,
+        `<button type="button" onclick="closeRowMenu();editNote('${esc(id)}')">编辑备注</button>`,
+        `<div class="ctx-sep"></div>`,
+        `<button type="button" class="danger-item" onclick="closeRowMenu();deleteOne('${esc(id)}','${esc(a.current_email)}')">删除账号</button>`,
+      ].filter(Boolean);
+      m.innerHTML = items.join('');
+      m.classList.add('open');
+      const rect = ev.currentTarget.getBoundingClientRect();
+      const mw = m.offsetWidth || 165, mh = m.offsetHeight || 260;
+      const left = Math.min(window.innerWidth - mw - 10, Math.max(10, rect.right - mw));
+      const top = (rect.bottom + mh + 10 > window.innerHeight) ? Math.max(10, rect.top - mh - 4) : (rect.bottom + 4);
+      m.style.left = left + 'px';
+      m.style.top = top + 'px';
+    };
+    window.closeRowMenu = () => $('rowCtxMenu')?.classList.remove('open');
+    document.addEventListener('click', closeRowMenu);
+
     async function loadAccounts(){
       const q = encodeURIComponent($('searchInput').value.trim());
       const d = await api(`/api/wb/accounts?filter=${encodeURIComponent(currentFilter)}&q=${q}`);
       accountsCache = d.accounts || [];
       const tb = $('accTbody');
       if(!accountsCache.length){
-        tb.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:32px">当前筛选下暂无账号</td></tr>';
+        tb.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:32px">当前筛选下暂无账号</td></tr>';
         return;
       }
       tb.innerHTML = accountsCache.map(a => {
         const chk = selectedIds.has(a.id) ? 'checked' : '';
-        const stCls = a.status === 'success' ? 'good' : (a.status === 'failed' ? 'bad' : (a.status === 'running' ? 'warn' : ''));
-        const origNote = (a.source_email && a.source_email !== a.current_email) ? `<div class="email-sub">原邮箱: ${esc(a.source_email)}</div>` : '';
         const isPlus = String(a.plan_type || '').toLowerCase() === 'plus' || a.recharge_status === 'success';
+        const isFailed = a.status === 'failed' || a.recharge_status === 'failed';
+        const isRunning = a.status === 'running' || a.recharge_status === 'running';
+        const cleanSms = String(a.sms_status || '').replace(/^✅\s*/, '');
         const sCost = Number(a.eff_sms_cost_cny || a.sms_cost_cny || 0);
         const sUsd = Number(a.sms_cost_usd || 0);
-        const costHtml = (sCost > 0 || sUsd > 0)
-          ? `<div class="email-sub" style="color:#fcd34d">接码成本：${sUsd > 0 ? `$${sUsd.toFixed(2)} ` : ''}(¥${sCost.toFixed(2)})</div>`
-          : '';
-        const plusDateHtml = isPlus
-          ? `<div style="display:flex;align-items:center;gap:6px;white-space:nowrap"><span class="b plus-pill">PLUS</span></div>${a.plus_active_until ? `<div class="email-sub" style="color:#86efac;white-space:nowrap">有效期至 ${esc(a.plus_active_until)}</div>` : ''}`
-          : `<div style="font-size:12px;color:${a.has_target?'#cbd5e1':'#64748b'}">${a.target_email ? `目标: ${esc(a.target_email)}` : '未配对新邮箱'}</div>`;
-        const cleanSms = String(a.sms_status || '').replace(/^✅\s*/, '');
+
+        // Col 2: Plan + Plus expiry (days left) + Session days left / SMS cost
+        const plusDays = daysLeft(a.plus_active_until);
+        const sessDays = daysLeft(a.session_expires);
+        let planCol = '';
+        if(isPlus){
+          planCol += `<div><span class="b plus-pill">PLUS</span></div>`;
+          if(a.plus_active_until){
+            planCol += `<div class="email-sub" style="color:#4ade80;white-space:nowrap">Plus 至 ${esc(a.plus_active_until)}${plusDays!==null?` (剩 ${plusDays} 天)`:''}</div>`;
+          }
+        }else if(a.plan_type){
+          planCol += `<div><span class="b">${esc(a.plan_type.toUpperCase())}</span></div>`;
+          if(a.promos && a.promos.length){
+            planCol += `<div style="margin-top:3px;display:flex;gap:4px;flex-wrap:wrap">${a.promos.map(p => `<span class="b warn" title="活动ID: ${esc(p.campaign_id||'-')}">${esc(p.label)}</span>`).join('')}</div>`;
+          }
+        }else{
+          planCol += `<div class="email-sub">${a.target_email ? `目标: ${esc(a.target_email)}` : '-'}</div>`;
+        }
+        if(sessDays !== null){
+          planCol += `<div class="email-sub" style="white-space:nowrap">Session 剩 ${sessDays} 天</div>`;
+        }
+        if(sCost > 0 || sUsd > 0){
+          planCol += `<div class="email-sub" style="color:#fcd34d;white-space:nowrap">接码 ${sUsd > 0 ? `$${sUsd.toFixed(2)} ` : ''}(¥${sCost.toFixed(2)})</div>`;
+        }
+
+        // Col 3: Status pill (dot) + CDK / SMS detail
+        let stLabel = '待加工', stCls = '';
+        if(isRunning){ stLabel = a.recharge_status==='running' ? '充值中' : '运行中'; stCls = 'warn'; }
+        else if(isFailed){ stLabel = '异常'; stCls = 'bad'; }
+        else if(a.has_session){ stLabel = '已获取'; stCls = 'good'; }
+        const subParts = [];
+        if(cleanSms) subParts.push(cleanSms);
+        if(a.recharge_cdk) subParts.push(a.recharge_cdk);
+        const subLine = isFailed
+          ? (a.recharge_status==='failed' ? a.recharge_message : a.message)
+          : (subParts.length ? subParts.join(' · ') : (a.sms_detail || (isRunning ? (a.recharge_message || a.stage) : '')));
+        const stCol = `
+          <div><span class="b ${stCls}">● ${esc(stLabel)}</span></div>
+          ${subLine ? `<div class="email-sub" style="max-width:260px;word-break:break-word;color:${isFailed?'#fca5a5':'var(--muted)'}">${esc(subLine)}</div>` : ''}
+        `;
+
+        // Col 5: Exact 5020-style 4 crisp buttons + "..." menu
+        const primaryAction = !a.email_rebound
+          ? `<button type="button" class="good" onclick="runIds(['${esc(a.id)}'],'full')">换绑</button>`
+          : (!isPlus && a.promos && a.promos.length)
+            ? `<button type="button" class="good" onclick="rechargePlusIds(['${esc(a.id)}'])">开Plus</button>`
+            : `<button type="button" class="good" onclick="copyRowDelivery('${esc(a.id)}')">账密</button>`;
+
         return `<tr>
           <td><input type="checkbox" class="row-chk" data-id="${esc(a.id)}" ${chk}></td>
           <td>
-            <div class="email-main">${esc(a.current_email)}</div>
-            ${origNote}
-            <div class="badges">
-              <span class="b ${a.email_rebound?'good':''}">${a.email_rebound?'已换绑邮箱':'未换绑'}</span>
-              <span class="b ${a.totp_rebound?'good':''}">${a.totp_rebound?'已换2FA':'原2FA'}</span>
-              <span class="b ${a.has_session?'blue':''}">${a.has_session?'Session就绪':'无Session'}</span>
-              ${isPlus ? `<span class="b plus-pill">PLUS</span>` : (a.plan_type?`<span class="b">${esc(a.plan_type.toUpperCase())}</span>`:'')}
-              ${!isPlus && (a.promos && a.promos.length) ? a.promos.map(p => `<span class="b warn" title="活动ID: ${esc(p.campaign_id||'-')}">${esc(p.label)}</span>`).join('') : (!isPlus && a.promo_checked_at ? `<span class="b">无优惠</span>` : '')}
-              ${a.exported_at?`<span class="b warn">已导出×${a.export_count||1}</span>`:''}
-              ${a.recharge_status==='running'?`<span class="b warn">充值中</span>`:''}
-              ${cleanSms?`<span class="b ${a.sms_verified?'good':'purple'}">${esc(cleanSms)}</span>`:(a.pushed_5015_at?`<span class="b blue">已推5015</span>`:'')}
+            <div style="display:flex;align-items:center;gap:4px">
+              <span class="email-main" style="color:#93c5fd">${esc(a.current_email)}</span>
+              <button type="button" class="copy-mini" onclick="copyText('${esc(a.current_email)}','邮箱')">复制</button>
             </div>
-            ${a.note?`<div class="note-tag">备注：${esc(a.note)}</div>`:''}
+            <div class="badges">
+              ${a.email_rebound ? `<span class="b good">已换邮</span>` : `<span class="b">未换邮</span>`}
+              ${a.totp_rebound ? `<span class="b good">已换2FA</span>` : `<span class="b">原2FA</span>`}
+              ${a.exported_at ? `<span class="b blue">已导 ×${a.export_count||1}</span>` : ''}
+              ${isPlus ? `<span class="b good">已充 Plus</span>` : ''}
+              ${cleanSms ? `<span class="b ${a.sms_verified?'good':'purple'}">${esc(cleanSms)}</span>` : ''}
+              <button type="button" class="note-inline" onclick="editNote('${esc(a.id)}')">${a.note ? esc(a.note) : '+备注'}</button>
+            </div>
           </td>
-          <td>${plusDateHtml}${costHtml}</td>
-          <td>
-            <span class="b ${stCls}">${esc(a.stage || a.status)}</span>
-            ${a.message ? `<div class="email-sub" style="max-width:300px;word-break:break-word">${esc(a.message)}</div>` : ''}
-            ${a.recharge_message && a.recharge_status!=='success' ? `<div class="email-sub" style="max-width:300px;color:#fcd34d;word-break:break-word">${esc(a.recharge_message)}</div>` : ''}
-            ${a.sms_detail ? `<div class="email-sub" style="max-width:300px;color:#93c5fd;word-break:break-word">${esc(a.sms_detail)}</div>` : ''}
-          </td>
+          <td>${planCol}</td>
+          <td>${stCol}</td>
+          <td style="font:12px ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--muted);white-space:nowrap">${esc(fmtTime(a.updated_at || a.created_at))}</td>
           <td>
             <div class="row-actions">
-              <button type="button" class="good" onclick="runIds(['${esc(a.id)}'],'full')">换绑</button>
-              <button type="button" onclick="runIds(['${esc(a.id)}'],'email_only')">换邮箱</button>
+              ${primaryAction}
               <button type="button" class="warn" onclick="runIds(['${esc(a.id)}'],'totp_only')">换2FA</button>
-              <button type="button" onclick="runIds(['${esc(a.id)}'],'session_only')">拿Session</button>
-              <button type="button" onclick="openMaterial('${esc(a.id)}')">素材/2FA/日志</button>
-              ${a.has_session?`<button type="button" class="primary" onclick="openSession('${esc(a.id)}')">Session</button><button type="button" onclick="refreshSess1s('${esc(a.id)}')">1s刷</button><button type="button" class="warn" onclick="probePromos(['${esc(a.id)}'])">查优惠</button>`:''}
-              <button type="button" class="good" onclick="rechargePlusIds(['${esc(a.id)}'])">半价开Plus</button>
-              <button type="button" class="primary" onclick="pushIds(['${esc(a.id)}'],'5015',{auto_submit:true})">送5015接码</button>
-              <button type="button" onclick="editNote('${esc(a.id)}')">备注</button>
-              <button type="button" class="danger" onclick="deleteOne('${esc(a.id)}','${esc(a.current_email)}')">删除</button>
+              <button type="button" class="primary" onclick="${a.has_session ? `openSession('${esc(a.id)}')` : `runIds(['${esc(a.id)}'],'session_only')`}">Session</button>
+              <button type="button" onclick="openMaterial('${esc(a.id)}')">素材/2FA</button>
+              <button type="button" class="btn-more" title="更多操作" onclick="openRowMenu(event,'${esc(a.id)}')">···</button>
             </div>
           </td>
         </tr>`;
