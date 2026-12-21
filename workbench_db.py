@@ -178,7 +178,7 @@ class WorkbenchDB:
             "auto_push_5020": bool(cfg.get("auto_push_5020", False)),
             "auto_recharge_5020": bool(cfg.get("auto_recharge_5020", False)),
             "link_5015_url": str(cfg.get("link_5015_url") or "http://127.0.0.1:5015"),
-            "ph5_api_base": str(cfg.get("ph5_api_base") or "https://maile123.bond"),
+            "ph5_api_base": str(cfg.get("ph5_api_base") or os.getenv("PH5_API_BASE", "")).strip(),
             "auto_push_5015_after_plus": bool(cfg.get("auto_push_5015_after_plus", False)),
             "cdk_unit_cost_cny": float(cfg.get("cdk_unit_cost_cny") or 0.0),
             "link_5015_password": str(cfg.get("link_5015_password") or ""),

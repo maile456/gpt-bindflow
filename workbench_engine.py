@@ -1379,11 +1379,14 @@ class PipelineWorkbenchEngine:
                     if str(a.get("plan_type") or "").lower() != "plus"
                     and str(a.get("recharge_status") or "").lower() != "success"
                     and a.get("has_session")
+                    and bool(a.get("email_rebound"))
+                    and bool(a.get("totp_rebound"))
+                    and str(a.get("status") or "").lower() != "failed"
                 ]
             if limit and int(limit) > 0:
                 targets = targets[:int(limit)]
             if not targets:
-                raise RuntimeError("没有符合条件的待充半价账号（请先确保账号已拿 Session）")
+                raise RuntimeError("没有符合条件的待充半价账号（需已完成换绑邮箱 + 换 2FA 且已拿 Session）")
             if self.db.cdk_counts()["available"] <= 0:
                 raise RuntimeError("半价 CDK 库存为 0，请先在「💎 半价开 Plus」页面导入 CDK 卡密")
             self._recharge_stop.clear()

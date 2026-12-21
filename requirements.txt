@@ -1,7 +1,9 @@
-# Standalone email-change runtime
+# Standalone email-change & workbench runtime
 curl-cffi>=0.7.0
 requests>=2.31.0
 PySocks>=1.7.1
 fastapi>=0.110.0
 uvicorn[standard]>=0.27.0
 pydantic>=2.5.0
+pyotp>=2.9.0
+python-dotenv>=1.0.0

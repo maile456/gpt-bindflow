@@ -497,7 +497,7 @@
             <div style="display:flex;justify-content:space-between;align-items:center">
               <strong style="font-size:13.5px;color:#4ade80">原生半价开 Plus 充值接口 (PH5)</strong>
             </div>
-            <label class="cfg-field">充值接口地址（默认 https://maile123.bond）<input type="text" id="cfgPh5Base" placeholder="https://maile123.bond"></label>
+            <label class="cfg-field">充值接口地址（需自行配置）<input type="text" id="cfgPh5Base" placeholder="https://your-recharge-api.example.com"></label>
             <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#4ade80"><input type="checkbox" id="cfgAuto5015AfterPlus"> 充完 Plus 后自动推送到 5015 接码队列</label>
           </div>
           <div class="cfg-box">
@@ -1406,7 +1406,7 @@
       $('cfgClearChats').checked = !!s.clear_chats;
       $('cfgLogoutAll').checked = !!s.logout_all;
 
-      $('cfgPh5Base').value = s.ph5_api_base || 'https://maile123.bond';
+      $('cfgPh5Base').value = s.ph5_api_base || '';
       if($('cfgCdkCost')) $('cfgCdkCost').value = s.cdk_unit_cost_cny || '';
       $('cfgAuto5015AfterPlus').checked = !!s.auto_push_5015_after_plus;
 
@@ -1456,7 +1456,7 @@
     $('btnSaveLinkSettings').onclick = async () => {
       try{
         const body = {
-          ph5_api_base: $('cfgPh5Base').value.trim() || 'https://maile123.bond',
+          ph5_api_base: $('cfgPh5Base').value.trim(),
           cdk_unit_cost_cny: Number($('cfgCdkCost')?.value || 0),
           auto_push_5015_after_plus: $('cfgAuto5015AfterPlus').checked,
           link_5015_url: $('cfg5015Url').value.trim(),
