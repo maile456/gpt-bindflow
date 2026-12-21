@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,8 @@ class WorkbenchDB:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._recent_logs: deque[dict[str, Any]] = deque(maxlen=250)
+        self._log_seq = 0
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
@@ -344,11 +347,21 @@ class WorkbenchDB:
 
     def append_log(self, account_id: str, line: str) -> None:
         ts = datetime.now().strftime("%H:%M:%S")
-        entry = f"[{ts}] {line}"
+        text = str(line or "")
+        entry = f"[{ts}] {text}"
+        low = text.lower()
+        if any(k in low for k in ("❌", "失败", "异常", "error", "错误", "traceback")):
+            level = "err"
+        elif any(k in low for k in ("✅", "成功", "完成", "已获取", "已开通", "已同步")):
+            level = "ok"
+        elif any(k in low for k in ("⚠", "重试", "跳过", "冷却", "暂缓", "切换")):
+            level = "warn"
+        else:
+            level = "info"
         with self._lock:
             conn = self._connect()
             try:
-                row = conn.execute("SELECT logs_json FROM accounts WHERE id=?", (account_id,)).fetchone()
+                row = conn.execute("SELECT logs_json, current_email, source_email FROM accounts WHERE id=?", (account_id,)).fetchone()
                 if not row:
                     return
                 try:
@@ -363,8 +376,27 @@ class WorkbenchDB:
                     (json.dumps(logs, ensure_ascii=False), _now_iso(), account_id),
                 )
                 conn.commit()
+                self._log_seq += 1
+                self._recent_logs.append({
+                    "seq": self._log_seq,
+                    "ts": ts,
+                    "account_id": account_id,
+                    "email": str(row["current_email"] or row["source_email"] or ""),
+                    "line": text,
+                    "level": level,
+                })
             finally:
                 conn.close()
+
+    def get_recent_logs(self, limit: int = 80) -> list[dict[str, Any]]:
+        n = max(1, min(250, int(limit or 80)))
+        with self._lock:
+            items = list(self._recent_logs)
+        return items[-n:]
+
+    def clear_recent_logs(self) -> None:
+        with self._lock:
+            self._recent_logs.clear()
 
     def mark_exported(self, account_ids: list[str], exported: bool = True) -> int:
         if not account_ids:

@@ -154,6 +154,23 @@
     .totp-box{padding:12px 14px;border-radius:11px;border:1px solid rgba(34,197,94,.35);background:rgba(16,185,129,.08);display:flex;align-items:center;justify-content:space-between;gap:10px}
     .totp-code{font:800 26px/1 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:4px;color:#4ade80;cursor:pointer}
     pre.log-box{margin:0;max-height:240px;overflow:auto;padding:11px;border-radius:9px;background:#050a14;border:1px solid var(--border);font:11.5px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;color:#cbd5e1;white-space:pre-wrap}
+    .live-log-card{margin-top:10px;border:1px solid var(--border);border-radius:11px;background:#060c18;overflow:hidden}
+    .live-log-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 12px;background:rgba(15,23,42,.82);border-bottom:1px solid rgba(51,65,85,.45);cursor:pointer;user-select:none}
+    .live-log-head.collapsed{border-bottom:0}
+    .live-log-left{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+    .live-log-preview{font:12px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+    .live-log-body{max-height:210px;overflow-y:auto;padding:8px 10px;display:grid;gap:3px;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;background:#040812}
+    .live-log-body[hidden]{display:none}
+    .live-log-line{display:flex;align-items:baseline;gap:8px;padding:2px 6px;border-radius:5px;word-break:break-word}
+    .live-log-line:hover{background:rgba(30,41,59,.55)}
+    .live-log-ts{color:#64748b;flex-shrink:0;font-size:11px}
+    .live-log-em{color:#60a5fa;flex-shrink:0;font-size:11.5px;cursor:pointer;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .live-log-em:hover{text-decoration:underline;color:#93c5fd}
+    .live-log-msg{color:#cbd5e1;flex:1;min-width:0}
+    .live-log-line.ok .live-log-msg{color:#4ade80}
+    .live-log-line.err .live-log-msg{color:#f87171}
+    .live-log-line.warn .live-log-msg{color:#fbbf24}
+    .live-log-empty{color:#64748b;padding:8px 6px;font-size:12px}
     .proxy-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px;margin-top:10px}
     .proxy-item{padding:8px 10px;border-radius:9px;border:1px solid var(--border);background:#08101f;font:12px ui-monospace,SFMono-Regular,Consolas,monospace}
     .proxy-item.ok{border-color:rgba(34,197,94,.4);color:#86efac}
@@ -342,6 +359,22 @@
         <div class="prog-wrap" id="progWrap" hidden>
           <div class="prog-track"><div class="prog-fill" id="progFill"></div></div>
           <div class="prog-meta"><span id="progText">运行中…</span><span id="progStat">0 / 0</span></div>
+        </div>
+
+        <div class="live-log-card" id="liveLogCard">
+          <div class="live-log-head collapsed" id="liveLogHead">
+            <div class="live-log-left">
+              <span class="dot" id="liveLogDot"></span>
+              <strong style="font-size:12.5px;white-space:nowrap;color:#e2e8f0">实时运行日志</strong>
+              <span class="b muted" id="liveLogCnt">0</span>
+              <span class="live-log-preview" id="liveLogPreview">等待任务启动…</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0" onclick="event.stopPropagation()">
+              <button type="button" id="btnClearLiveLog" style="padding:3px 8px;font-size:11.5px">清空</button>
+              <button type="button" id="btnToggleLiveLog" style="padding:3px 8px;font-size:11.5px">展开</button>
+            </div>
+          </div>
+          <div class="live-log-body" id="liveLogBody" hidden></div>
         </div>
       </div>
 
@@ -860,13 +893,20 @@
       $('topDot').className = 'dot ' + (anyRun ? 'run' : '');
       $('topStatus').textContent = p.running ? `流水线运行中 ${p.done}/${p.total}` : (rch.running ? `半价开Plus中 ${rch.done}/${rch.total}` : `就绪 · 代理 ${d.proxy_count} 条 · CDK ${cdks.available||0}`);
       $('btnStop').hidden = !p.running;
-      $('progWrap').hidden = !p.running && p.total === 0;
-      if(p.total > 0){
-        const pct = Math.round((p.done / p.total) * 100);
+      const showProg = !!(p.running || p.total > 0 || rch.running || rch.total > 0);
+      $('progWrap').hidden = !showProg;
+      if(p.running || (!rch.running && p.total > 0)){
+        const pct = p.total > 0 ? Math.round((p.done / p.total) * 100) : 0;
         $('progFill').style.width = pct + '%';
         $('progText').textContent = p.running ? `正在运行 [${p.mode}]…` : `最近批次完成 [${p.mode}]`;
         $('progStat').textContent = `完成 ${p.done}/${p.total} · 成功 ${p.ok} · 失败 ${p.fail}`;
+      } else if(rch.running || rch.total > 0){
+        const pct = rch.total > 0 ? Math.round((rch.done / rch.total) * 100) : 0;
+        $('progFill').style.width = pct + '%';
+        $('progText').textContent = rch.running ? '正在批量半价开 Plus…' : '最近半价开 Plus 完成';
+        $('progStat').textContent = `完成 ${rch.done}/${rch.total} · 成功 ${rch.ok} · 失败 ${rch.fail}`;
       }
+      renderLiveLogs(d.recent_logs || [], anyRun);
       const pools = d.pools || {outlook:{available:0,total:0}, icloud:{available:0,total:0}};
       const oAv = pools.outlook?.available || 0, iAv = pools.icloud?.available || 0;
       const sel = $('targetPoolSelect');
@@ -878,6 +918,60 @@
       if($('poolOutlookBadge')) $('poolOutlookBadge').textContent = `可用 ${oAv} / 总 ${pools.outlook?.total || 0}`;
       if($('poolIcloudBadge')) $('poolIcloudBadge').textContent = `可用 ${iAv} / 总 ${pools.icloud?.total || 0}`;
       return anyRun;
+    }
+
+    let liveLogUserClosed = false, lastLiveLogSeq = 0;
+    function setLiveLogOpen(open){
+      const body = $('liveLogBody'), head = $('liveLogHead'), btn = $('btnToggleLiveLog');
+      if(!body || !head || !btn) return;
+      body.hidden = !open;
+      head.classList.toggle('collapsed', !open);
+      btn.textContent = open ? '收起' : '展开';
+      if(open) body.scrollTop = body.scrollHeight;
+    }
+    if($('liveLogHead')) $('liveLogHead').onclick = () => {
+      const open = $('liveLogBody').hidden;
+      liveLogUserClosed = !open;
+      setLiveLogOpen(open);
+    };
+    if($('btnToggleLiveLog')) $('btnToggleLiveLog').onclick = () => {
+      const open = $('liveLogBody').hidden;
+      liveLogUserClosed = !open;
+      setLiveLogOpen(open);
+    };
+    if($('btnClearLiveLog')) $('btnClearLiveLog').onclick = async () => {
+      try{
+        await api('/api/wb/logs/clear', {method:'POST'});
+        lastLiveLogSeq = 0;
+        renderLiveLogs([], false);
+      }catch(e){ toast(e.message); }
+    };
+    function renderLiveLogs(logs, running){
+      const dot = $('liveLogDot'), cnt = $('liveLogCnt'), prev = $('liveLogPreview'), body = $('liveLogBody');
+      if(!body) return;
+      if(dot) dot.className = 'dot ' + (running ? 'run' : '');
+      if(cnt) cnt.textContent = logs.length;
+      if(!logs.length){
+        if(prev) prev.textContent = running ? '任务运行中，等待日志输出…' : '暂无实时日志（启动换绑 / 拿 Session / 查优惠 / 开 Plus 时自动滚动显示）';
+        body.innerHTML = '<div class="live-log-empty">暂无实时日志</div>';
+        return;
+      }
+      const latest = logs[logs.length - 1];
+      if(prev) prev.textContent = `[${latest.ts}] ${latest.email ? latest.email + ' · ' : ''}${latest.line}`;
+      if(running && !liveLogUserClosed && body.hidden) setLiveLogOpen(true);
+      const newestSeq = Number(latest.seq || 0);
+      const wasAtBottom = (body.scrollHeight - body.scrollTop - body.clientHeight) < 36;
+      if(newestSeq !== lastLiveLogSeq || !body.children.length){
+        lastLiveLogSeq = newestSeq;
+        body.innerHTML = logs.map(item => `
+          <div class="live-log-line ${esc(item.level || 'info')}">
+            <span class="live-log-ts">[${esc(item.ts)}]</span>
+            ${item.email ? `<span class="live-log-em" title="点击查看该账号完整日志" onclick="openMaterial('${esc(item.account_id)}', true)">${esc(item.email)}</span>` : ''}
+            <span class="live-log-msg">${esc(item.line)}</span>
+          </div>
+        `).join('');
+        if(!body.hidden && wasAtBottom) body.scrollTop = body.scrollHeight;
+      }
     }
 
     function daysLeft(isoStr){
@@ -1069,7 +1163,7 @@
           api('/api/wb/link/sync-5015', {method:'POST'}).then(() => { loadOverview(); loadAccounts(); }).catch(()=>{});
         }
         clearTimeout(pollTimer);
-        pollTimer = setTimeout(refreshAll, (running || hasActiveSms) ? 3000 : 8000);
+        pollTimer = setTimeout(refreshAll, (running || hasActiveSms) ? 1800 : 8000);
       }catch(_){}
     }
 

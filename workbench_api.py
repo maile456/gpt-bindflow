@@ -232,7 +232,13 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
             "pools": db.pool_stats(),
             "cdks": db.cdk_counts(),
             "recharge": engine.recharge_status(),
+            "recent_logs": db.get_recent_logs(80),
         }
+
+    @router.post("/logs/clear")
+    def clear_recent_logs():
+        db.clear_recent_logs()
+        return {"ok": True}
 
     @router.get("/accounts")
     def list_accounts(filter: str = "all", q: str = ""):
