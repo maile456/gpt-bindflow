@@ -182,6 +182,20 @@
       input,select,textarea{font-size:16px!important}
       .stage-row{grid-template-columns:1fr}
     }
+
+    .plus-bar-5020{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;padding:8px 10px;border-radius:12px;border:1px solid var(--border);background:#09101c}
+    .plus-pill-group{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:10px;border:1px solid var(--border);background:#0c1424;font-size:12px;color:#cbd5e1}
+    .plus-pill-group input[type=number]{width:46px;height:24px;padding:0 4px;border:0;background:transparent;text-align:center;font-size:13px;font-weight:800;color:#4ade80;outline:none}
+    .plus-pill-group input#rechargeConcInput{width:38px;color:#f8fafc}
+    .plus-presets{display:inline-flex;align-items:center;gap:2px;padding:3px 6px;border-radius:10px;border:1px solid var(--border);background:#0c1424}
+    .plus-presets button{border:0;background:transparent;color:#94a3b8;padding:4px 8px;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer}
+    .plus-presets button:hover,.plus-presets button.active{background:rgba(59,130,246,.16);color:#e2e8f0}
+    .btn-plus-start{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:10px;border:1px solid rgba(16,185,129,.55);background:linear-gradient(180deg,rgba(16,185,129,.22),rgba(16,185,129,.12));color:#a7f3d0;font-size:12px;font-weight:700;cursor:pointer}
+    .btn-plus-start:hover{background:rgba(16,185,129,.28);color:#ecfdf5}
+    .btn-cdk-vault{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:10px;border:1px solid var(--border);background:#121c2e;color:#e2e8f0;font-size:12px;font-weight:600;cursor:pointer}
+    .btn-cdk-vault:hover{border-color:#475569;background:#18243a}
+    .plus-auto-chk{display:inline-flex;align-items:center;gap:6px;margin-left:4px;font-size:12px;color:#cbd5e1;cursor:pointer;user-select:none}
+    .plus-auto-chk input{width:15px;height:15px;accent-color:#3b82f6;margin:0}
   </style>
 </head>
 <body>
@@ -298,18 +312,28 @@
             <button type="button" class="warn" id="btnProbePromos">🎁 查优惠</button>
             <button type="button" class="danger" id="btnStop" hidden>⏹ 停止换绑</button>
             <button type="button" class="warn" id="btnRetryFailed">🔁 重跑失败</button>
-            <span style="display:inline-flex;align-items:center;gap:5px;padding:2px 6px;border-radius:10px;border:1px solid rgba(16,185,129,.35);background:rgba(16,185,129,.08)">
-              <input type="number" id="rechargeLimitInput" min="1" max="500" placeholder="全开" title="限制本次开通半价 Plus 的数量，留空为全部" style="width:62px;height:27px;padding:2px 7px;font-size:12px;text-align:center">
-              <button type="button" class="good" id="btnRechargePlus" style="padding:5px 10px">开半价 Plus</button>
-              <button type="button" id="btnOpenCdks" style="padding:5px 9px;font-size:12px">🎫 CDK (<span id="cntCdkAvail">0</span>)</button>
-              <button type="button" class="danger" id="btnStopRecharge" style="padding:5px 9px" hidden>⏹ 停充</button>
-            </span>
+
             <button type="button" class="primary" id="btnPush5015">📱 送5015接码</button>
             <button type="button" id="btnSync5015">🔄 同步接码</button>
             <button type="button" id="btnOpenExport">📤 导出 / 复制</button>
             <button type="button" id="btnReset">恢复待加工</button>
             <button type="button" class="danger" id="btnDelete">删除选中</button>
             <input type="text" id="searchInput" class="search-box" style="width:auto" placeholder="搜索邮箱 / 套餐 / 状态…">
+          </div>
+          <div class="plus-bar-5020" id="plusRechargeBar">
+            <span class="plus-pill-group">开通 <input type="number" id="rechargeLimitInput" min="0" max="500" value="0" title="0 表示全部可开账号"> 个 Plus</span>
+            <span class="plus-presets" id="rechargePresets">
+              <button type="button" data-lim="1">1个</button>
+              <button type="button" data-lim="5">5个</button>
+              <button type="button" data-lim="10">10个</button>
+              <button type="button" data-lim="20">20个</button>
+              <button type="button" data-lim="0" class="active">全部</button>
+            </span>
+            <span class="plus-pill-group">并发 <input type="number" id="rechargeConcInput" min="1" max="5" value="2" title="同时开通并发数（1-5）"></span>
+            <button type="button" class="btn-plus-start" id="btnRechargePlus">⚡ 开始开通 Plus</button>
+            <button type="button" class="danger" id="btnStopRecharge" style="padding:6px 10px" hidden>⏹ 停充</button>
+            <button type="button" class="btn-cdk-vault" id="btnOpenCdks">CDK 仓库 ( <span id="cntCdkAvail">0</span> )</button>
+            <label class="plus-auto-chk"><input type="checkbox" id="chkAutoPush5015AfterPlus" checked> 充完自动送接码</label>
           </div>
         </div>
 
@@ -522,13 +546,16 @@
     <div class="dlg-body">
       <div class="two-col">
         <div>
-          <div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:12px"><b>① 源账号（必填）</b><span id="impSrcCnt" style="color:#93c5fd">0 行</span></div>
-          <textarea id="impSrc" placeholder="原邮箱----密码----BASE32_TOTP_SECRET"></textarea>
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:12px"><b>① 源账号（必填）</b><span id="impSrcCnt" style="color:#93c5fd">有效 0 个</span></div>
+          <textarea id="impSrc" placeholder="原邮箱----密码----BASE32_TOTP_SECRET（可直接整段粘贴卡密，自动过滤说明文字）"></textarea>
         </div>
         <div>
-          <div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:12px"><b>② 目标新邮箱（可选，按行配对）</b><span id="impTgtCnt" style="color:#4ade80">0 行</span></div>
-          <textarea id="impTgt" placeholder="新邮箱----HTTP(S)取码地址&#10;(留空也可直接导入，用于仅换2FA或仅拿Session)"></textarea>
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:12px"><b>② 目标新邮箱（可选，按行配对）</b><span id="impTgtCnt" style="color:#4ade80">有效 0 个</span></div>
+          <textarea id="impTgt" placeholder="新邮箱----HTTP(S)取码地址 或 微软4段格式&#10;(留空也可直接导入，用于仅换2FA或仅拿Session)"></textarea>
         </div>
+      </div>
+      <div id="impPreviewBar" style="margin-top:10px;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:#0b1322;font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+        粘贴卡密后将实时预检测有效账号数、重复项与说明行过滤结果。
       </div>
     </div>
     <div class="dlg-foot">
@@ -551,6 +578,7 @@
       <div style="display:flex;flex-wrap:wrap;gap:8px">
         <button type="button" class="primary" id="btnCopyFull">复制 完整发货六段式</button>
         <button type="button" id="btnCopyCred">复制 新邮箱----密码----2FA</button>
+        <button type="button" class="warn" id="btnCopyMailCred">复制 邮箱凭证</button>
         <button type="button" class="good" id="btnCopySessFromMat">复制 完整 Session JSON</button>
         <button type="button" class="primary" id="btnCopyCodexFromMat">复制 Codex 凭证 JSON</button>
         <button type="button" id="btnDlCodexFromMat">下载 Codex .json</button>
@@ -901,6 +929,7 @@
         a.has_codex ? `<button type="button" onclick="closeRowMenu();copyRowCodex('${esc(id)}')">复制 Codex 凭证 JSON</button>` : '',
         a.has_codex ? `<button type="button" onclick="closeRowMenu();window.open('/api/wb/accounts/${encodeURIComponent(id)}/codex-download','_blank')">下载 Codex .json</button>` : '',
         `<button type="button" onclick="closeRowMenu();toggleExported('${esc(id)}',${a.exported_at ? 'false' : 'true'})">${a.exported_at ? '取消已导出标记' : '手动标记已导出'}</button>`,
+        `<button type="button" onclick="closeRowMenu();openMaterial('${esc(id)}',true)">查看执行日志</button>`,
         `<button type="button" onclick="closeRowMenu();editNote('${esc(id)}')">编辑备注</button>`,
         `<div class="ctx-sep"></div>`,
         `<button type="button" class="danger-item" onclick="closeRowMenu();deleteOne('${esc(id)}','${esc(a.current_email)}')">删除账号</button>`,
@@ -996,7 +1025,7 @@
               ${a.totp_rebound ? `<span class="b good">已换2FA</span>` : `<span class="b">原2FA</span>`}
               ${a.exported_at ? `<span class="b blue" style="cursor:pointer" title="点击取消已导出标记" onclick="toggleExported('${esc(a.id)}',false)">已导 ×${a.export_count||1}</span>` : `<span class="b warn" style="cursor:pointer" title="点击手动标记已导出" onclick="toggleExported('${esc(a.id)}',true)">未导出</span>`}
               ${isPlus ? `<span class="b good">已充 Plus</span>` : ''}
-              ${cleanSms ? `<span class="b ${a.sms_verified?'good':'purple'}">${esc(cleanSms)}</span>` : ''}
+              ${cleanSms ? `<span class="b ${a.sms_verified?'good':(cleanSms.includes('失败')?'bad':'purple')}">${esc(cleanSms)}</span>` : `<span class="b">未接码</span>`}
               ${a.has_codex ? `<span class="b blue" style="cursor:pointer" title="点击复制 Codex 凭证 JSON" onclick="copyRowCodex('${esc(a.id)}')">Codex凭证</span>` : ''}
               <button type="button" class="note-inline" onclick="editNote('${esc(a.id)}')">${a.note ? esc(a.note) : '+备注'}</button>
             </div>
@@ -1009,7 +1038,7 @@
               ${primaryAction}
               <button type="button" class="warn" onclick="runIds(['${esc(a.id)}'],'totp_only')">换2FA</button>
               <button type="button" class="primary" onclick="${a.has_session ? `openSession('${esc(a.id)}')` : `runIds(['${esc(a.id)}'],'session_only')`}">Session</button>
-              <button type="button" onclick="openMaterial('${esc(a.id)}')">素材/2FA</button>
+              <button type="button" onclick="openMaterial('${esc(a.id)}')">素材/日志</button>
               <button type="button" class="btn-more" title="更多操作" onclick="openRowMenu(event,'${esc(a.id)}')">···</button>
             </div>
           </td>
@@ -1042,12 +1071,74 @@
       }catch(_){}
     }
 
-    $('btnOpenImport').onclick = () => $('dlgImport').showModal();
-    const updImpCnt = () => {
-      const cnt = s => s.split(/\r?\n/).map(x=>x.trim()).filter(x=>x && !x.startsWith('#')).length;
-      $('impSrcCnt').textContent = cnt($('impSrc').value) + ' 行';
-      $('impTgtCnt').textContent = cnt($('impTgt').value) + ' 行';
+    const parseSrcPreview = (text) => {
+      const lines = String(text || '').split(/\r?\n/);
+      let valid = 0, skipped = 0, dupInPaste = 0, existInDb = 0;
+      const seen = new Set();
+      const dbEmails = new Set((accountsCache || []).flatMap(a => [String(a.source_email||'').toLowerCase(), String(a.current_email||'').toLowerCase()]).filter(Boolean));
+      for(const raw of lines){
+        const line = raw.trim();
+        if(!line) continue;
+        if(line.startsWith('#')){ skipped++; continue; }
+        const parts = line.split('----').map(x => x.trim());
+        if(parts.length < 3 || !parts[0].includes('@') || !parts[1] || !parts[2]){ skipped++; continue; }
+        valid++;
+        const em = parts[0].toLowerCase();
+        if(seen.has(em)) dupInPaste++;
+        else { seen.add(em); if(dbEmails.has(em)) existInDb++; }
+      }
+      return { valid, unique: seen.size, skipped, dupInPaste, existInDb, fresh: Math.max(0, seen.size - existInDb) };
     };
+    const parseTgtPreview = (text) => {
+      const lines = String(text || '').split(/\r?\n/);
+      let valid = 0, skipped = 0;
+      for(const raw of lines){
+        const line = raw.trim();
+        if(!line) continue;
+        if(line.startsWith('#') || line.startsWith('===')){ skipped++; continue; }
+        const parts = line.split('----').map(x => x.trim());
+        if(parts.length < 2 || !parts[0].includes('@')){ skipped++; continue; }
+        valid++;
+      }
+      return { valid, skipped };
+    };
+    const updImpCnt = () => {
+      const src = parseSrcPreview($('impSrc').value);
+      const tgt = parseTgtPreview($('impTgt').value);
+      $('impSrcCnt').textContent = `有效 ${src.valid} 个` + (src.skipped ? ` · 忽略 ${src.skipped} 行` : '');
+      $('impTgtCnt').textContent = `有效 ${tgt.valid} 个` + (tgt.skipped ? ` · 忽略 ${tgt.skipped} 行` : '');
+      const bar = $('impPreviewBar');
+      const btn = $('btnDoImport');
+      if(!src.valid && !tgt.valid && !src.skipped && !tgt.skipped){
+        bar.style.borderColor = 'var(--line)';
+        bar.innerHTML = '粘贴卡密后将实时预检测有效账号数、重复项与说明行过滤结果。';
+        btn.disabled = false;
+        btn.textContent = '确认导入';
+        return;
+      }
+      const mismatch = tgt.valid > 0 && tgt.valid !== src.valid;
+      const tags = [];
+      tags.push(`<span style="color:${src.valid ? '#4ade80' : '#f87171'};font-weight:700">${src.valid ? '✓' : '✗'} 有效账号：${src.valid} 个</span>`);
+      if(src.valid){
+        tags.push(`<span style="color:#93c5fd">预计新增 ${src.fresh} 个${src.existInDb ? ` / 已存在更新 ${src.existInDb} 个` : ''}</span>`);
+      }
+      if(src.dupInPaste){
+        tags.push(`<span style="color:#fbbf24">粘贴内重复 ${src.dupInPaste} 条</span>`);
+      }
+      if(src.skipped){
+        tags.push(`<span style="color:var(--muted)">已过滤说明/无效行 ${src.skipped} 行</span>`);
+      }
+      if(tgt.valid > 0){
+        tags.push(mismatch
+          ? `<span style="color:#f87171;font-weight:700">⚠ 源账号(${src.valid})与目标邮箱(${tgt.valid})数量不一致</span>`
+          : `<span style="color:#4ade80">🔗 目标邮箱已 1:1 配对 (${tgt.valid} 个)</span>`);
+      }
+      bar.style.borderColor = (!src.valid || mismatch) ? 'rgba(248,113,113,.45)' : 'rgba(74,222,128,.35)';
+      bar.innerHTML = tags.join('<span style="opacity:.35">|</span>');
+      btn.disabled = !src.valid || mismatch;
+      btn.textContent = src.valid ? `确认导入 (${src.valid} 个)` : '确认导入';
+    };
+    $('btnOpenImport').onclick = () => { updImpCnt(); $('dlgImport').showModal(); };
     $('impSrc').oninput = updImpCnt; $('impTgt').oninput = updImpCnt;
     $('btnDoImport').onclick = async () => {
       try{
@@ -1107,12 +1198,28 @@
     window.rechargePlusIds = async (ids, limitVal=0) => {
       try{
         const lim = Number(limitVal || 0);
-        const body = {account_ids: ids && ids.length ? ids : []};
+        const conc = Math.max(1, Math.min(5, Number($('rechargeConcInput')?.value || 2)));
+        const autoPush = !!$('chkAutoPush5015AfterPlus')?.checked;
+        const body = {account_ids: ids && ids.length ? ids : [], concurrency: conc, auto_push_5015: autoPush};
         if(lim > 0) body.limit = lim;
         const d = await api('/api/wb/recharge/start', {method:'POST', body:JSON.stringify(body)});
-        toast(`已启动半价开 Plus（共 ${d.recharge?.total || 0} 个账号）`);
+        toast(`已启动半价开 Plus（共 ${d.recharge?.total || 0} 个账号，并发 ${conc}）`);
         refreshAll();
       }catch(e){ toast('启动半价开 Plus 失败：' + e.message); }
+    };
+    const syncRechargePresets = () => {
+      const v = String(Number($('rechargeLimitInput')?.value || 0));
+      document.querySelectorAll('#rechargePresets button').forEach(b => b.classList.toggle('active', b.dataset.lim === v));
+    };
+    document.querySelectorAll('#rechargePresets button').forEach(b => {
+      b.onclick = () => {
+        if($('rechargeLimitInput')) $('rechargeLimitInput').value = b.dataset.lim;
+        syncRechargePresets();
+      };
+    });
+    if($('rechargeLimitInput')) $('rechargeLimitInput').oninput = syncRechargePresets;
+    if($('chkAutoPush5015AfterPlus')) $('chkAutoPush5015AfterPlus').onchange = () => {
+      api('/api/wb/settings', {method:'POST', body:JSON.stringify({auto_push_5015_after_plus: $('chkAutoPush5015AfterPlus').checked})}).catch(()=>{});
     };
     $('btnRechargePlus').onclick = () => {
       const lim = Number($('rechargeLimitInput')?.value || 0);
@@ -1165,23 +1272,34 @@
         await navigator.clipboard.writeText(txt);
         return;
       }
+      const host = document.querySelector('dialog[open]') || document.body;
       const ta = document.createElement('textarea');
       ta.value = txt;
       ta.setAttribute('readonly', '');
-      ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0';
-      document.body.appendChild(ta);
-      ta.focus();
+      ta.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none';
+      host.appendChild(ta);
+      ta.focus({preventScroll:true});
       ta.select();
+      ta.setSelectionRange(0, txt.length);
       const ok = document.execCommand('copy');
-      document.body.removeChild(ta);
+      host.removeChild(ta);
       if(!ok) throw new Error('浏览器禁止了自动复制，请手动全选复制');
     }
-    async function copyText(txt, label){
+    async function copyText(txt, label, btnEl){
       if(!txt) return toast('内容为空');
-      await copyRaw(txt);
-      toast('已复制 ' + label);
+      try{
+        await copyRaw(txt);
+        toast('已复制 ' + label);
+        if(btnEl){
+          const orig = btnEl.dataset.origText || btnEl.textContent;
+          btnEl.dataset.origText = orig;
+          btnEl.textContent = '✓ 已复制';
+          clearTimeout(btnEl._cpTimer);
+          btnEl._cpTimer = setTimeout(() => { btnEl.textContent = orig; }, 1400);
+        }
+      }catch(e){ toast(e.message || '复制失败'); }
     }
-    window.openMaterial = async (id) => {
+    window.openMaterial = async (id, scrollLogs=false) => {
       try{
         const d = await api(`/api/wb/accounts/${encodeURIComponent(id)}/material`);
         activeMaterial = d.account;
@@ -1198,19 +1316,39 @@
           ${activeMaterial.target_code_url?`<div>取码链接：<span style="word-break:break-all;color:#93c5fd">${esc(activeMaterial.target_code_url)}</span></div>`:''}
         `;
         $('matLogs').textContent = (activeMaterial.logs && activeMaterial.logs.length) ? activeMaterial.logs.join('\n') : '暂无执行日志';
+        if(scrollLogs) setTimeout(() => { const el = $('matLogs'); if(el){ el.scrollIntoView({behavior:'smooth',block:'center'}); el.scrollTop = el.scrollHeight; } }, 80);
         $('dlgMaterial').showModal();
       }catch(e){ toast(e.message); }
     };
+    const formatMailCred = (acc) => {
+      if(!acc) return '';
+      const cu = String(acc.target_code_url || '').trim();
+      if(!cu) return '';
+      if(cu.startsWith('outlook://')){
+        try{
+          const o = JSON.parse(cu.slice('outlook://'.length));
+          const em = String(o.email || acc.target_email || acc.current_email || '').trim();
+          return [em, o.password || '', o.client_id || '', o.refresh_token || ''].join('----');
+        }catch(_){}
+      }
+      const em = String(acc.target_email || acc.current_email || '').trim();
+      return em ? `${em}----${cu}` : cu;
+    };
     $('matTotpCode').onclick = () => copyText(activeMaterial?.totp_code, '2FA 动态码');
-    $('btnCopyCred').onclick = () => copyText(activeMaterial?.credential_line, '账号----密码----2FA');
-    $('btnCopyFull').onclick = () => copyText(activeMaterial?.full_line, '完整素材');
-    $('btnCopySessFromMat').onclick = () => copyText(activeMaterial?.session_json, '完整 Session JSON');
-    $('btnCopyCodexFromMat').onclick = () => copyText(activeMaterial?.codex_json, 'Codex 凭证 JSON');
+    $('btnCopyCred').onclick = e => copyText(activeMaterial?.credential_line, '账号----密码----2FA', e.currentTarget);
+    $('btnCopyMailCred').onclick = e => {
+      const mc = formatMailCred(activeMaterial);
+      if(!mc) return toast('该账号暂无绑定的邮箱凭证');
+      copyText(mc, '邮箱凭证', e.currentTarget);
+    };
+    $('btnCopyFull').onclick = e => copyText(activeMaterial?.full_line, '完整素材', e.currentTarget);
+    $('btnCopySessFromMat').onclick = e => copyText(activeMaterial?.session_json, '完整 Session JSON', e.currentTarget);
+    $('btnCopyCodexFromMat').onclick = e => copyText(activeMaterial?.codex_json, 'Codex 凭证 JSON', e.currentTarget);
     $('btnDlCodexFromMat').onclick = () => {
       if(!activeMaterial?.codex_json) return toast('暂无 Codex 凭证');
       window.open(`/api/wb/accounts/${encodeURIComponent(activeMaterial.id)}/codex-download`, '_blank');
     };
-    $('btnCopyAT').onclick = () => copyText(activeMaterial?.access_token, 'access_token');
+    $('btnCopyAT').onclick = e => copyText(activeMaterial?.access_token, 'access_token', e.currentTarget);
 
     window.openSession = async (id) => {
       try{
@@ -1635,6 +1773,7 @@
     };
 
     refreshAll();
+
   </script>
 </body>
 </html>

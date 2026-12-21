@@ -969,7 +969,11 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
         id_list = [str(x) for x in ids] if isinstance(ids, list) and ids else None
         try:
             lim = int((payload or {}).get("limit") or 0)
-            st = engine.start_recharge_plus(id_list, limit=lim)
+            conc_raw = (payload or {}).get("concurrency")
+            conc = int(conc_raw) if conc_raw is not None and str(conc_raw).strip() != "" else None
+            ap_raw = (payload or {}).get("auto_push_5015")
+            ap = bool(ap_raw) if ap_raw is not None else None
+            st = engine.start_recharge_plus(id_list, limit=lim, concurrency=conc, auto_push_5015=ap)
             return {"ok": True, "recharge": st}
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e))

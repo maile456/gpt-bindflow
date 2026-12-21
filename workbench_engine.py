@@ -692,13 +692,32 @@ class PipelineWorkbenchEngine:
                         )
 
                     def _reauth() -> dict[str, str] | None:
-                        log("[Step1] 遇到 401，自动重登刷新会话...")
-                        return bf_pipe._reauth_change_session(
-                            src_cred,
+                        log("[Step1] 遇到 401/Recent login required，自动重登刷新会话...")
+                        fresh_sd = _login_for_change_email(
+                            email=acc["current_email"],
+                            password=acc["password"],
+                            totp_secret=acc["totp_secret"],
                             proxy=proxy,
-                            otp_timeout=otp_timeout,
-                            progress=lambda st, msg="", **_kw: log(f"[Reauth:{st}] {msg}"),
+                            timeout=req_timeout,
+                            cfg=cfg,
+                            log=log,
                         )
+                        if isinstance(fresh_sd, dict) and fresh_sd.get("access_token"):
+                            try:
+                                sp_obj = fresh_sd.get("_raw_session") if isinstance(fresh_sd.get("_raw_session"), dict) else {}
+                                upd_r: dict[str, Any] = {
+                                    "session_ready": 1,
+                                    "access_token": str(fresh_sd.get("access_token") or ""),
+                                    "session_token": str(fresh_sd.get("session_token") or ""),
+                                }
+                                if sp_obj:
+                                    upd_r["session_json"] = json.dumps(sp_obj, ensure_ascii=False)
+                                    upd_r["plan_type"] = str((sp_obj.get("account") or {}).get("planType") or "")
+                                    upd_r["session_expires"] = str(sp_obj.get("expires") or "")
+                                self.db.update_account(account_id, **upd_r)
+                            except Exception:
+                                pass
+                        return fresh_sd
 
                     self.db.update_account(account_id, stage="1/3 发送新邮箱验证码并校验", message=f"等待 {tgt_email} 收码")
                     ch_res = bf_core.run_change_email(
@@ -756,8 +775,8 @@ class PipelineWorkbenchEngine:
             # STEP 2: 2FA REBIND + CLEAR CHATS + LOGOUT ALL + FRESH SESSION
             # -----------------------------------------------------------------
             if mode in {"full", "totp_only"}:
-                if not int(acc.get("email_rebound") or 0):
-                    raise RuntimeError("必须先完成「换绑邮箱」，才能执行「换 2FA」")
+                if mode == "full" and not int(acc.get("email_rebound") or 0):
+                    raise RuntimeError("流水线模式下必须先完成「换绑邮箱」，才能继续「换 2FA」")
                 if int(acc.get("totp_rebound") or 0) == 1 and mode == "full":
                     log("2FA 已换绑，跳过换 2FA 步骤")
                 else:
@@ -1346,7 +1365,7 @@ class PipelineWorkbenchEngine:
         self._recharge_stop.set()
         return self.recharge_status()
 
-    def start_recharge_plus(self, account_ids: list[str] | None = None, *, limit: int = 0) -> dict[str, Any]:
+    def start_recharge_plus(self, account_ids: list[str] | None = None, *, limit: int = 0, concurrency: int | None = None, auto_push_5015: bool | None = None) -> dict[str, Any]:
         with self._recharge_lock:
             if self._recharge_running:
                 raise RuntimeError("半价开 Plus 任务已在运行中")
@@ -1373,10 +1392,14 @@ class PipelineWorkbenchEngine:
             self._recharge_ok = 0
             self._recharge_fail = 0
 
+        if auto_push_5015 is not None:
+            self.db.save_settings({"auto_push_5015_after_plus": bool(auto_push_5015)})
+
         def _bg():
             try:
                 cfg = self.db.get_settings()
-                conc = max(1, min(3, int(cfg.get("concurrency") or 2)))
+                raw_conc = concurrency if concurrency is not None and int(concurrency) > 0 else int(cfg.get("concurrency") or 2)
+                conc = max(1, min(5, int(raw_conc)))
                 with ThreadPoolExecutor(max_workers=conc) as pool:
                     list(pool.map(self._recharge_one_plus, targets))
             finally:
