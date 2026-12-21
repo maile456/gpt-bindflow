@@ -113,10 +113,16 @@ def _format_delivery_line(acc: dict[str, Any]) -> str:
 
 
 
+def _is_plus_account(a: dict[str, Any]) -> bool:
+    return str(a.get("plan_type") or "").lower() == "plus" or str(a.get("recharge_status") or "").lower() == "success"
+
+
+def _is_sms_done(a: dict[str, Any]) -> bool:
+    return bool(int(a.get("sms_verified") or 0)) or ("已接码" in str(a.get("sms_status") or ""))
+
+
 def _is_ship_ready(a: dict[str, Any]) -> bool:
-    is_plus = str(a.get("plan_type") or "").lower() == "plus" or str(a.get("recharge_status") or "").lower() == "success"
-    is_sms = bool(int(a.get("sms_verified") or 0)) or ("已接码" in str(a.get("sms_status") or ""))
-    return bool(int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0) and is_plus and is_sms)
+    return bool(int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0) and _is_plus_account(a) and _is_sms_done(a))
 
 
 def _classify_stage(a: dict[str, Any]) -> str:
@@ -189,8 +195,8 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
         ship_ready_unexported = sum(1 for a in accs if _classify_stage(a) == "stage_ship_ready" and not a.get("exported_at"))
         unexported_all = ship_ready_unexported
         plus_unexported = sum(1 for a in accs if _classify_stage(a) in {"stage_plus_sms", "stage_ship_ready"} and not a.get("exported_at"))
-        sms_done = sum(1 for a in accs if bool(int(a.get("sms_verified") or 0)) or "已接码" in str(a.get("sms_status") or ""))
-        sms_pending = st_counts["stage_plus_sms"]
+        sms_done = sum(1 for a in accs if _is_sms_done(a))
+        sms_pending = sum(1 for a in accs if _is_plus_account(a) and not _is_sms_done(a))
         st_counts["stage_plus"] = st_counts["stage_plus_sms"] + st_counts["stage_ship_ready"]
         return {
             "ok": True,
@@ -256,7 +262,7 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 if sk != "stage_ship_ready" or a.get("exported_at"):
                     continue
             elif flt == "plus_sms_pending":
-                if sk != "stage_plus_sms":
+                if not (_is_plus_account(a) and not _is_sms_done(a)):
                     continue
             elif flt == "plus_unexported":
                 if sk not in {"stage_plus_sms", "stage_ship_ready"} or a.get("exported_at"):
@@ -268,10 +274,10 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 if sk != flt:
                     continue
             elif flt == "sms_done":
-                if "已接码" not in str(a.get("sms_status") or ""):
+                if not _is_sms_done(a):
                     continue
             elif flt == "sms_pending":
-                if sk != "stage_plus_sms":
+                if not (_is_plus_account(a) and not _is_sms_done(a)):
                     continue
             elif flt == "unexported_ready":
                 if a.get("exported_at") or sk not in {"stage_eligible", "stage_plus", "stage_ineligible"}:
@@ -991,7 +997,18 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
             conc = int(conc_raw) if conc_raw is not None and str(conc_raw).strip() != "" else None
             ap_raw = (payload or {}).get("auto_push_5015")
             ap = bool(ap_raw) if ap_raw is not None else None
-            st = engine.start_recharge_plus(id_list, limit=lim, concurrency=conc, auto_push_5015=ap)
+            req_email_raw = (payload or {}).get("require_email_rebound")
+            req_email = bool(req_email_raw) if req_email_raw is not None else None
+            req_totp_raw = (payload or {}).get("require_totp_rebound")
+            req_totp = bool(req_totp_raw) if req_totp_raw is not None else None
+            st = engine.start_recharge_plus(
+                id_list,
+                limit=lim,
+                concurrency=conc,
+                auto_push_5015=ap,
+                require_email_rebound=req_email,
+                require_totp_rebound=req_totp,
+            )
             return {"ok": True, "recharge": st}
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e))

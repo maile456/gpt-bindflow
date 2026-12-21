@@ -63,7 +63,8 @@
 - **自定义充值接口**：支持 OpenAPI v1（`/api/redeem/check`、`/api/redeem`、`/api/redeem/tasks/{id}`）及兼容 PH5 接口，通过 `.env` 的 `PH5_API_BASE` 或 WebUI「系统配置」自行填写接口地址。
 
 ### 5. 接码机联动（5015）与 Codex 凭证同步
-- **一键推送并自动入队**：支持单号/批量推送至外部接码机并自动提交接码队列，支持开启「充完 Plus 自动送接码」。
+- 配套接码机项目：**[codex-auto-sms-receiver](https://github.com/maile456/codex-auto-sms-receiver)**（默认端口 `5015`）。
+- **一键推送并自动入队**：支持单号/批量推送至接码机并自动提交接码队列，支持开启「充完 Plus 自动送接码」。
 - **实时进度与成本统计**：前端每 5 秒静默轮询接码状态，实时更新每号阶段、报错、接码费用（`$USD / ¥CNY`）与顶部均摊成本，并自动写入账号日志。
 - **Codex OAuth 凭证回传**：自动同步接码机生成的 `codex-<email>-plus.json` 凭证，支持列表一键复制、单号下载 `.json` 或批量导出。
 
@@ -152,7 +153,7 @@ BINDFLOW_SMS_RECEIVER_ROOT=
 | `WEBUI_SECRET_KEY` | 随机生成 | 管理员登录 Cookie 的 HMAC 签名密钥 |
 | `PH5_API_BASE` | 空 | 半价开 Plus 充值接口地址（不填时可在 WebUI 设置页动态保存） |
 | `BINDFLOW_FETCHER_ROOT` | 自动探测 `./src` | 外部配套 `src/` 根目录；仓库已内置 `./src`，一般无需配置 |
-| `BINDFLOW_SMS_RECEIVER_ROOT` | 空 | 外部 5015 接码机目录，用于联动时自动读取其 `.env` 密码 |
+| `BINDFLOW_SMS_RECEIVER_ROOT` | 空 | 外部 5015 接码机（[codex-auto-sms-receiver](https://github.com/maile456/codex-auto-sms-receiver)）目录，用于联动时自动读取其 `.env` 密码 |
 
 ### 3. 启动 WebUI 工作台
 

@@ -1366,7 +1366,19 @@ class PipelineWorkbenchEngine:
         self._recharge_stop.set()
         return self.recharge_status()
 
-    def start_recharge_plus(self, account_ids: list[str] | None = None, *, limit: int = 0, concurrency: int | None = None, auto_push_5015: bool | None = None) -> dict[str, Any]:
+    def start_recharge_plus(
+        self,
+        account_ids: list[str] | None = None,
+        *,
+        limit: int = 0,
+        concurrency: int | None = None,
+        auto_push_5015: bool | None = None,
+        require_email_rebound: bool | None = None,
+        require_totp_rebound: bool | None = None,
+    ) -> dict[str, Any]:
+        cfg_now = self.db.get_settings()
+        req_email = bool(cfg_now.get("recharge_require_email_rebound", True)) if require_email_rebound is None else bool(require_email_rebound)
+        req_totp = bool(cfg_now.get("recharge_require_totp_rebound", True)) if require_totp_rebound is None else bool(require_totp_rebound)
         with self._recharge_lock:
             if self._recharge_running:
                 raise RuntimeError("半价开 Plus 任务已在运行中")
@@ -1379,14 +1391,19 @@ class PipelineWorkbenchEngine:
                     if str(a.get("plan_type") or "").lower() != "plus"
                     and str(a.get("recharge_status") or "").lower() != "success"
                     and a.get("has_session")
-                    and bool(a.get("email_rebound"))
-                    and bool(a.get("totp_rebound"))
+                    and (not req_email or bool(a.get("email_rebound")))
+                    and (not req_totp or bool(a.get("totp_rebound")))
                     and str(a.get("status") or "").lower() != "failed"
                 ]
             if limit and int(limit) > 0:
                 targets = targets[:int(limit)]
             if not targets:
-                raise RuntimeError("没有符合条件的待充半价账号（需已完成换绑邮箱 + 换 2FA 且已拿 Session）")
+                conds = ["已拿 Session"]
+                if req_email:
+                    conds.append("已换绑邮箱")
+                if req_totp:
+                    conds.append("已换 2FA")
+                raise RuntimeError(f"没有符合条件的待充半价账号（当前要求：{' + '.join(conds)}）")
             if self.db.cdk_counts()["available"] <= 0:
                 raise RuntimeError("半价 CDK 库存为 0，请先在「💎 半价开 Plus」页面导入 CDK 卡密")
             self._recharge_stop.clear()
@@ -1396,9 +1413,16 @@ class PipelineWorkbenchEngine:
             self._recharge_ok = 0
             self._recharge_fail = 0
 
+        save_patch: dict[str, Any] = {}
         if auto_push_5015 is not None:
+            save_patch["auto_push_5015_after_plus"] = bool(auto_push_5015)
+        if require_email_rebound is not None:
+            save_patch["recharge_require_email_rebound"] = bool(require_email_rebound)
+        if require_totp_rebound is not None:
+            save_patch["recharge_require_totp_rebound"] = bool(require_totp_rebound)
+        if save_patch:
             try:
-                self.db.save_settings({"auto_push_5015_after_plus": bool(auto_push_5015)})
+                self.db.save_settings(save_patch)
             except Exception:
                 pass
 

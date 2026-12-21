@@ -334,6 +334,8 @@
             <button type="button" class="danger" id="btnStopRecharge" style="padding:6px 10px" hidden>⏹ 停充</button>
             <button type="button" class="btn-cdk-vault" id="btnOpenCdks">CDK 仓库 ( <span id="cntCdkAvail">0</span> )</button>
             <label class="plus-auto-chk"><input type="checkbox" id="chkAutoPush5015AfterPlus" checked> 充完自动送接码</label>
+            <label class="plus-auto-chk" title="勾选后，批量开 Plus 只充已完成换绑邮箱的账号"><input type="checkbox" id="chkRechargeReqEmail" checked> 需已换邮</label>
+            <label class="plus-auto-chk" title="勾选后，批量开 Plus 只充已完成换绑 2FA 的账号"><input type="checkbox" id="chkRechargeReqTotp" checked> 需已换2FA</label>
           </div>
         </div>
 
@@ -1200,7 +1202,15 @@
         const lim = Number(limitVal || 0);
         const conc = Math.max(1, Math.min(5, Number($('rechargeConcInput')?.value || 2)));
         const autoPush = !!$('chkAutoPush5015AfterPlus')?.checked;
-        const body = {account_ids: ids && ids.length ? ids : [], concurrency: conc, auto_push_5015: autoPush};
+        const reqEmail = $('chkRechargeReqEmail') ? !!$('chkRechargeReqEmail').checked : true;
+        const reqTotp = $('chkRechargeReqTotp') ? !!$('chkRechargeReqTotp').checked : true;
+        const body = {
+          account_ids: ids && ids.length ? ids : [],
+          concurrency: conc,
+          auto_push_5015: autoPush,
+          require_email_rebound: reqEmail,
+          require_totp_rebound: reqTotp,
+        };
         if(lim > 0) body.limit = lim;
         const d = await api('/api/wb/recharge/start', {method:'POST', body:JSON.stringify(body)});
         toast(`已启动半价开 Plus（共 ${d.recharge?.total || 0} 个账号，并发 ${conc}）`);
@@ -1220,6 +1230,12 @@
     if($('rechargeLimitInput')) $('rechargeLimitInput').oninput = syncRechargePresets;
     if($('chkAutoPush5015AfterPlus')) $('chkAutoPush5015AfterPlus').onchange = () => {
       api('/api/wb/settings', {method:'POST', body:JSON.stringify({auto_push_5015_after_plus: $('chkAutoPush5015AfterPlus').checked})}).catch(()=>{});
+    };
+    if($('chkRechargeReqEmail')) $('chkRechargeReqEmail').onchange = () => {
+      api('/api/wb/settings', {method:'POST', body:JSON.stringify({recharge_require_email_rebound: $('chkRechargeReqEmail').checked})}).catch(()=>{});
+    };
+    if($('chkRechargeReqTotp')) $('chkRechargeReqTotp').onchange = () => {
+      api('/api/wb/settings', {method:'POST', body:JSON.stringify({recharge_require_totp_rebound: $('chkRechargeReqTotp').checked})}).catch(()=>{});
     };
     $('btnRechargePlus').onclick = () => {
       const lim = Number($('rechargeLimitInput')?.value || 0);
@@ -1409,6 +1425,9 @@
       $('cfgPh5Base').value = s.ph5_api_base || '';
       if($('cfgCdkCost')) $('cfgCdkCost').value = s.cdk_unit_cost_cny || '';
       $('cfgAuto5015AfterPlus').checked = !!s.auto_push_5015_after_plus;
+      if($('chkAutoPush5015AfterPlus')) $('chkAutoPush5015AfterPlus').checked = !!s.auto_push_5015_after_plus;
+      if($('chkRechargeReqEmail')) $('chkRechargeReqEmail').checked = s.recharge_require_email_rebound !== false;
+      if($('chkRechargeReqTotp')) $('chkRechargeReqTotp').checked = s.recharge_require_totp_rebound !== false;
 
       $('cfg5015Url').value = s.link_5015_url || 'http://127.0.0.1:5015';
       $('cfg5015Pw').value = '';
@@ -1773,6 +1792,12 @@
     };
 
     refreshAll();
+    api('/api/wb/settings').then(d => {
+      const s = d.settings || {};
+      if($('chkAutoPush5015AfterPlus')) $('chkAutoPush5015AfterPlus').checked = !!s.auto_push_5015_after_plus;
+      if($('chkRechargeReqEmail')) $('chkRechargeReqEmail').checked = s.recharge_require_email_rebound !== false;
+      if($('chkRechargeReqTotp')) $('chkRechargeReqTotp').checked = s.recharge_require_totp_rebound !== false;
+    }).catch(()=>{});
 
   </script>
 </body>
