@@ -17,12 +17,27 @@ import requests
 from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import JSONResponse, Response
 
-_FETCHER_ROOT = Path("/opt/chatgpt-session-fetcher")
-if _FETCHER_ROOT.is_dir() and str(_FETCHER_ROOT) not in sys.path:
-    sys.path.append(str(_FETCHER_ROOT))
+from runtime_paths import ensure_fetcher_in_path
+
+ensure_fetcher_in_path()
 
 from workbench_db import WorkbenchDB
 from workbench_engine import PipelineWorkbenchEngine
+
+
+def _fallback_totp(secret: str) -> str:
+    import base64
+    import hashlib
+    import hmac
+    import struct
+
+    padded = secret + "=" * (-len(secret) % 8)
+    key = base64.b32decode(padded, casefold=True)
+    counter = int(time.time()) // 30
+    digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code = (struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF) % 1_000_000
+    return f"{code:06d}"
 
 
 def _current_totp_info(secret: str) -> dict[str, Any]:
@@ -30,8 +45,11 @@ def _current_totp_info(secret: str) -> dict[str, Any]:
     if not sec:
         return {"code": "", "remaining": 0}
     try:
-        from src.totp import current_totp
-        code = current_totp(sec)
+        try:
+            from src.totp import current_totp
+            code = current_totp(sec)
+        except Exception:
+            code = _fallback_totp(sec)
         rem = 30 - (int(time.time()) % 30)
         return {"code": code, "remaining": rem}
     except Exception:

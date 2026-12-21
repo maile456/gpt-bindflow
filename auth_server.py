@@ -33,9 +33,8 @@ _wb_db = WorkbenchDB(ROOT / 'data' / 'workbench.db')
 _wb_engine = PipelineWorkbenchEngine(_wb_db)
 _proxy_chain = None
 try:
-    import sys as _sys
-    if "/opt/chatgpt-session-fetcher" not in _sys.path:
-        _sys.path.append("/opt/chatgpt-session-fetcher")
+    from runtime_paths import ensure_fetcher_in_path
+    ensure_fetcher_in_path()
     from src.proxy_chain import ProxyChainManager
     _proxy_chain = ProxyChainManager(ROOT / "data" / "proxy-chain.json")
     _proxy_chain.start_from_config()

@@ -209,9 +209,9 @@ class WorkbenchDB:
                     cfg[k] = max(lo, min(hi, int(updates[k])))
                 except (TypeError, ValueError):
                     pass
-        if "cdk_unit_cost_cny" in payload:
+        if "cdk_unit_cost_cny" in updates:
             try:
-                cur["cdk_unit_cost_cny"] = max(0.0, round(float(payload["cdk_unit_cost_cny"] or 0.0), 2))
+                cfg["cdk_unit_cost_cny"] = max(0.0, round(float(updates["cdk_unit_cost_cny"] or 0.0), 2))
             except Exception:
                 pass
         for bk in ("clear_chats", "logout_all", "auto_push_5020", "auto_recharge_5020", "auto_push_5015", "auto_push_5015_after_plus"):

@@ -14,10 +14,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-# Allow importing 5020's battle-tested pure-protocol 2FA & Session modules
-_FETCHER_ROOT = Path("/opt/chatgpt-session-fetcher")
-if _FETCHER_ROOT.is_dir() and str(_FETCHER_ROOT) not in sys.path:
-    sys.path.append(str(_FETCHER_ROOT))
+from runtime_paths import ensure_fetcher_in_path, resolve_service_env_path  # noqa: E402
+
+ensure_fetcher_in_path()
 
 from backend_runtime import pipeline_ops as bf_pipe  # noqa: E402
 from tools import account_pipeline as bf_core  # noqa: E402
@@ -961,22 +960,24 @@ class PipelineWorkbenchEngine:
         base_url = str(override_url or cfg.get(f"link_{svc}_url") or f"http://127.0.0.1:{svc}").strip().rstrip("/")
         pwd = str(override_pw or cfg.get(f"link_{svc}_password") or "").strip()
         if not pwd:
-            env_map = {
-                "5020": ("/opt/chatgpt-session-fetcher/.env", ("WEBUI_PASSWORD", "ADMIN_PASSWORD")),
-                "5015": ("/opt/codex-auto-sms-receiver/.env", ("WEBUI_AUTH_CODE", "ADMIN_PASSWORD", "WEBUI_PASSWORD", "CODEX_WEBUI_PASSWORD")),
+            key_map = {
+                "5020": ("WEBUI_PASSWORD", "ADMIN_PASSWORD"),
+                "5015": ("WEBUI_AUTH_CODE", "ADMIN_PASSWORD", "WEBUI_PASSWORD", "CODEX_WEBUI_PASSWORD"),
             }
-            ep, keys = env_map[svc]
-            try:
-                for line in Path(ep).read_text(encoding="utf-8", errors="replace").splitlines():
-                    line = line.strip()
-                    if not line or line.startswith("#") or "=" not in line:
-                        continue
-                    k, v = line.split("=", 1)
-                    if k.strip() in keys and v.strip():
-                        pwd = v.strip().strip('"').strip("'")
-                        break
-            except Exception:
-                pass
+            ep = resolve_service_env_path(svc)
+            keys = key_map.get(svc, ())
+            if ep is not None:
+                try:
+                    for line in ep.read_text(encoding="utf-8", errors="replace").splitlines():
+                        line = line.strip()
+                        if not line or line.startswith("#") or "=" not in line:
+                            continue
+                        k, v = line.split("=", 1)
+                        if k.strip() in keys and v.strip():
+                            pwd = v.strip().strip('"').strip("'")
+                            break
+                except Exception:
+                    pass
         return base_url, pwd
 
     def _login_5020_session(self, base_url: str, pwd: str):
@@ -1393,7 +1394,10 @@ class PipelineWorkbenchEngine:
             self._recharge_fail = 0
 
         if auto_push_5015 is not None:
-            self.db.save_settings({"auto_push_5015_after_plus": bool(auto_push_5015)})
+            try:
+                self.db.save_settings({"auto_push_5015_after_plus": bool(auto_push_5015)})
+            except Exception:
+                pass
 
         def _bg():
             try:
