@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import sys
@@ -129,6 +130,48 @@ def _has_plus_promo(a: dict[str, Any]) -> bool:
     return any(str(p.get("plan") or "").lower() == "plus" for p in (a.get("promos") or []))
 
 
+def _classify_failure(a: dict[str, Any]) -> dict[str, Any]:
+    """Classify rebind/pipeline failure reason and extract 24h cooldown unlock timestamp (epoch ms)."""
+    if str(a.get("status") or "").lower() != "failed":
+        return {"fail_tag": "", "fail_label": "", "cooldown_until_ms": None, "cooldown_ready": False}
+    msg = str(a.get("message") or "")
+    low = msg.lower()
+    if "暂缓 24 小时" in msg or ("24 小时" in msg and "电子邮箱" in msg):
+        unlock_ms: int | None = None
+        m = re.search(r"param['\"]?\s*[:=]\s*['\"]?(\d{13})", msg)
+        if m:
+            try:
+                unlock_ms = int(m.group(1))
+            except Exception:
+                unlock_ms = None
+        if not unlock_ms:
+            upd = str(a.get("updated_at") or "").strip()
+            if upd:
+                try:
+                    from datetime import datetime, timezone
+                    dt = datetime.fromisoformat(upd.replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    unlock_ms = int((dt.timestamp() + 86400) * 1000)
+                except Exception:
+                    unlock_ms = None
+        now_ms = int(time.time() * 1000)
+        if unlock_ms and unlock_ms <= now_ms:
+            return {"fail_tag": "cooldown_ready", "fail_label": "冷却已到期", "cooldown_until_ms": unlock_ms, "cooldown_ready": True}
+        return {"fail_tag": "cooldown", "fail_label": "24h冷却中", "cooldown_until_ms": unlock_ms, "cooldown_ready": False}
+    if int(a.get("email_rebound") or 0) == 1 and not int(a.get("totp_rebound") or 0):
+        return {"fail_tag": "need_2fa", "fail_label": "仅缺2FA", "cooldown_until_ms": None, "cooldown_ready": False}
+    if any(k in low for k in (
+        "http 403", "403", "cloudflare", "安全校验拦截",
+        "ssl_connect", "ssl_error", "connection closed", "connection reset",
+        "网络/代理请求失败", "proxy", "timed out", "timeout", "curl:",
+    )):
+        return {"fail_tag": "proxy_403", "fail_label": "代理/403", "cooldown_until_ms": None, "cooldown_ready": False}
+    if "email_otp_verification" in low or "recent login required" in low or "/email-verification" in low:
+        return {"fail_tag": "email_otp", "fail_label": "需原邮验证", "cooldown_until_ms": None, "cooldown_ready": False}
+    return {"fail_tag": "other", "fail_label": "其他异常", "cooldown_until_ms": None, "cooldown_ready": False}
+
+
 def _classify_stage(a: dict[str, Any]) -> str:
     """Strict mutually-exclusive funnel (each stage owns its own retries):
     1. stage_ship_ready: Rebound email + Rebound 2FA + Plus + SMS verified (真·可出货成品)
@@ -222,6 +265,21 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
         sms_done = sum(1 for a in accs if _is_sms_done(a))
         sms_pending = sum(1 for a in accs if _is_plus_account(a) and not _is_sms_done(a))
         st_counts["stage_plus"] = st_counts["stage_plus_sms"] + st_counts["stage_ship_ready"]
+        fail_counts = {
+            "fail_cooldown": 0,
+            "fail_cooldown_ready": 0,
+            "fail_email_otp": 0,
+            "fail_proxy_403": 0,
+            "fail_need_2fa": 0,
+            "fail_other": 0,
+        }
+        for a in accs:
+            fi = _classify_failure(a)
+            ft = fi["fail_tag"]
+            if ft:
+                fk = f"fail_{ft}"
+                if fk in fail_counts:
+                    fail_counts[fk] += 1
         return {
             "ok": True,
             "counts": {
@@ -256,6 +314,7 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 "promo_hit": sum(1 for a in accs if a.get("promos")),
                 "plus_done": st_counts["stage_plus"],
                 **st_counts,
+                **fail_counts,
                 "partial": max(0, total - pending - finished - failed),
             },
             "pipeline": engine.status(),
@@ -285,6 +344,11 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
             )
             sk = _classify_stage(a)
             a["pipeline_stage"] = sk
+            fi = _classify_failure(a)
+            a["fail_tag"] = fi["fail_tag"]
+            a["fail_label"] = fi["fail_label"]
+            a["cooldown_until_ms"] = fi["cooldown_until_ms"]
+            a["cooldown_ready"] = fi["cooldown_ready"]
             cfg_u = float(db.get_settings().get("cdk_unit_cost_cny") or 0.0)
             is_p_row = str(a.get("plan_type") or "").lower() == "plus" or str(a.get("recharge_status") or "").lower() == "success"
             eff_plus_cny = (float(a.get("plus_cost_cny") or 0.0) or cfg_u) if is_p_row else 0.0
@@ -321,6 +385,9 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                     continue
             elif flt in {"stage_prep", "stage_eligible", "stage_plus_sms", "stage_ship_ready", "stage_ineligible", "stage_failed"}:
                 if sk != flt:
+                    continue
+            elif flt in {"fail_cooldown", "fail_cooldown_ready", "fail_email_otp", "fail_proxy_403", "fail_need_2fa", "fail_other"}:
+                if f"fail_{fi['fail_tag']}" != flt:
                     continue
             elif flt == "sms_done":
                 if not _is_sms_done(a):

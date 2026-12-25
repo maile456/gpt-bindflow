@@ -511,6 +511,7 @@ class PipelineWorkbenchEngine:
         self._pipe_queued_set: set[str] = set()
         self._pipe_active: set[str] = set()
         self._proxy_idx = 0
+        self._bad_proxies: dict[str, float] = {}
         self._recharge_lock = threading.RLock()
         self._recharge_stop = threading.Event()
         self._recharge_running = False
@@ -557,13 +558,31 @@ class PipelineWorkbenchEngine:
                 pass
         return self.status()
 
-    def _next_proxy(self, pool: list[str]) -> str:
+    def _mark_proxy_bad(self, proxy: str, cooldown_sec: float = 180.0) -> None:
+        if not proxy:
+            return
+        with self._lock:
+            self._bad_proxies[proxy] = time.monotonic() + float(cooldown_sec)
+
+    def _next_proxy(self, pool: list[str], exclude: set[str] | None = None) -> str:
         if not pool:
             return ""
+        now = time.monotonic()
+        excl = exclude or set()
         with self._lock:
-            p = pool[self._proxy_idx % len(pool)]
-            self._proxy_idx += 1
-            return p
+            n = len(pool)
+            # First pass: pick a healthy proxy not in exclude and not in cooldown
+            for _ in range(n):
+                p = pool[self._proxy_idx % n]
+                self._proxy_idx += 1
+                exp = self._bad_proxies.get(p, 0.0)
+                if exp <= now and p not in excl:
+                    self._bad_proxies.pop(p, None)
+                    return p
+            # Second pass: any non-excluded proxy with earliest cooldown expiry
+            candidates = [p for p in pool if p not in excl] or list(pool)
+            candidates.sort(key=lambda x: self._bad_proxies.get(x, 0.0))
+            return candidates[0]
 
     def stop(self) -> dict[str, Any]:
         self._stop_event.set()
@@ -746,6 +765,49 @@ class PipelineWorkbenchEngine:
         def log(msg: str) -> None:
             self.db.append_log(account_id, str(msg)[:300])
 
+        def _is_proxy_net_err(msg: str) -> bool:
+            low = str(msg or "").lower()
+            return any(k in low for k in (
+                "http 403", "403", "cloudflare", "安全校验拦截",
+                "ssl_connect", "ssl_error", "connection closed", "connection reset",
+                "timed out", "timeout", "proxy", "curl:", "remote disconnected",
+                "eof", "empty reply", "could not connect", "failed to perform",
+                "网络/代理请求失败",
+            ))
+
+        def _login_with_proxy_retry(stage_tag: str) -> dict[str, Any]:
+            nonlocal proxy
+            last_exc: Exception | None = None
+            max_tries = max(3, min(5, len(proxies) or 3))
+            tried: set[str] = set()
+            for attempt in range(max_tries):
+                if self._stop_event.is_set():
+                    raise RuntimeError("用户手动停止")
+                if proxy:
+                    tried.add(proxy)
+                try:
+                    return _login_for_change_email(
+                        email=acc["current_email"],
+                        password=acc["password"],
+                        totp_secret=acc["totp_secret"],
+                        proxy=proxy,
+                        timeout=req_timeout,
+                        cfg=cfg,
+                        log=log,
+                    )
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt < max_tries - 1 and _is_proxy_net_err(str(exc)):
+                        self._mark_proxy_bad(proxy)
+                        next_p = self._next_proxy(proxies, exclude=tried)
+                        if next_p:
+                            proxy = next_p
+                        log(f"[{stage_tag}] ⚠ 遇代理/CF 403 异常，拉黑原代理 3 分钟并切换({proxy or 'direct'})重试 ({attempt + 2}/{max_tries}): {str(exc)[:120]}")
+                        time.sleep(1.5)
+                        continue
+                    raise
+            raise last_exc or RuntimeError("协议登录失败")
+
         pipe_total = 4 if mode == "full" else (2 if mode == "email_only" else 1)
         cur_step = f"0/{pipe_total}"
         log(f"=== 开始执行模式={mode} proxy={proxy or 'direct'} ===")
@@ -780,15 +842,7 @@ class PipelineWorkbenchEngine:
                     if session_data:
                         log("[Step1] 检测到库中已有有效 Session，优先直接复用（免重登绕开二次邮箱验证）")
                     else:
-                        session_data = _login_for_change_email(
-                            email=acc["current_email"],
-                            password=acc["password"],
-                            totp_secret=acc["totp_secret"],
-                            proxy=proxy,
-                            timeout=req_timeout,
-                            cfg=cfg,
-                            log=log,
-                        )
+                        session_data = _login_with_proxy_retry("Step1")
                     if not isinstance(session_data, dict):
                         raise RuntimeError("登录成功但未拿到 Web 会话数据")
                     # Persist fresh Session immediately so even if email change hits 24h cooldown, we keep Session & promos
@@ -835,15 +889,7 @@ class PipelineWorkbenchEngine:
 
                     def _reauth() -> dict[str, str] | None:
                         log("[Step1] 遇到 401/Recent login required，自动重登刷新会话...")
-                        fresh_sd = _login_for_change_email(
-                            email=acc["current_email"],
-                            password=acc["password"],
-                            totp_secret=acc["totp_secret"],
-                            proxy=proxy,
-                            timeout=req_timeout,
-                            cfg=cfg,
-                            log=log,
-                        )
+                        fresh_sd = _login_with_proxy_retry("Step1-Reauth")
                         if isinstance(fresh_sd, dict) and fresh_sd.get("access_token"):
                             try:
                                 sp_obj = fresh_sd.get("_raw_session") if isinstance(fresh_sd.get("_raw_session"), dict) else {}
@@ -863,15 +909,35 @@ class PipelineWorkbenchEngine:
 
                     cur_step = f"2/{pipe_total}"
                     self.db.update_account(account_id, stage=f"{cur_step} 发送新邮箱验证码并校验", message=f"等待 {tgt_email} 收码")
-                    ch_res = bf_core.run_change_email(
-                        source=src_rec,
-                        replacement=tgt_rec,
-                        session_data=session_data,
-                        otp_provider=otp_provider,
-                        proxy=proxy or None,
-                        timeout=req_timeout,
-                        reauth_callback=_reauth,
-                    )
+                    ch_res: dict[str, Any] = {}
+                    ch_max = max(3, min(5, len(proxies) or 3))
+                    ch_tried: set[str] = set()
+                    for ch_try in range(ch_max):
+                        if proxy:
+                            ch_tried.add(proxy)
+                        ch_res = bf_core.run_change_email(
+                            source=src_rec,
+                            replacement=tgt_rec,
+                            session_data=session_data,
+                            otp_provider=otp_provider,
+                            proxy=proxy or None,
+                            timeout=req_timeout,
+                            reauth_callback=_reauth,
+                        )
+                        if ch_res.get("ok"):
+                            break
+                        _r_st = str(ch_res.get("status") or "")
+                        _r_info = ch_res.get("response") or {}
+                        _r_det = str(_r_info.get("detail") or _r_info.get("message") or "")
+                        if ch_try < ch_max - 1 and (_r_st == "exception" or _is_proxy_net_err(_r_det)):
+                            self._mark_proxy_bad(proxy)
+                            next_p = self._next_proxy(proxies, exclude=ch_tried)
+                            if next_p:
+                                proxy = next_p
+                            log(f"[Step1] ⚠ 换绑请求遇代理/CF 403 异常，拉黑原代理并切换({proxy or 'direct'})重试 ({ch_try + 2}/{ch_max}): {_r_det[:120]}")
+                            time.sleep(1.5)
+                            continue
+                        break
                     if not ch_res.get("ok") and str(ch_res.get("status") or "") == "email_already_linked" and want_pool in {"outlook", "icloud", "auto"}:
                         self.db.mark_target_status(tgt_email, "conflict")
                         log(f"[Step1] 目标邮箱 {tgt_email} 已被占用，自动换池里下一个可用邮箱重试…")
@@ -940,22 +1006,43 @@ class PipelineWorkbenchEngine:
                         )
                         log("[Step2] 新 2FA 密钥已激活并立即落盘保存")
 
-                    outcome = rebind_account(
-                        email=acc["current_email"],
-                        password=acc["password"],
-                        totp_secret=acc["totp_secret"],
-                        proxy=proxy,
-                        timeout=req_timeout,
-                        clear_chats=clear_chats,
-                        logout_all=logout_all,
-                        require_plus=False,
-                        keep_session=True,
-                        stage_cb=lambda s, _cs=cur_step: self.db.update_account(account_id, stage=f"{_cs} {s}"),
-                        log=lambda m: log(f"[2FA] {m}"),
-                        on_activated=_on_activated,
-                    )
-                    if not outcome.ok:
-                        raise RuntimeError(f"换绑 2FA 失败: {outcome.error or outcome.error_code or 'unknown'}")
+                    outcome = None
+                    tfa_max = max(3, min(5, len(proxies) or 3))
+                    tfa_tried: set[str] = set()
+                    for tfa_try in range(tfa_max):
+                        if self._stop_event.is_set():
+                            raise RuntimeError("用户手动停止")
+                        if proxy:
+                            tfa_tried.add(proxy)
+                        outcome = rebind_account(
+                            email=acc["current_email"],
+                            password=acc["password"],
+                            totp_secret=acc["totp_secret"],
+                            proxy=proxy,
+                            timeout=req_timeout,
+                            clear_chats=clear_chats,
+                            logout_all=logout_all,
+                            require_plus=False,
+                            keep_session=True,
+                            stage_cb=lambda s, _cs=cur_step: self.db.update_account(account_id, stage=f"{_cs} {s}"),
+                            log=lambda m: log(f"[2FA] {m}"),
+                            on_activated=_on_activated,
+                        )
+                        if outcome.ok:
+                            break
+                        tfa_err = str(outcome.error or outcome.error_code or "")
+                        cur_acc_chk = self.db.get_account(account_id) or {}
+                        if tfa_try < tfa_max - 1 and not int(cur_acc_chk.get("totp_rebound") or 0) and _is_proxy_net_err(tfa_err):
+                            self._mark_proxy_bad(proxy)
+                            next_p = self._next_proxy(proxies, exclude=tfa_tried)
+                            if next_p:
+                                proxy = next_p
+                            log(f"[Step2] ⚠ 换 2FA 遇代理/CF 403 异常，拉黑原代理并切换({proxy or 'direct'})重试 ({tfa_try + 2}/{tfa_max}): {tfa_err[:120]}")
+                            time.sleep(1.5)
+                            continue
+                        break
+                    if not outcome or not outcome.ok:
+                        raise RuntimeError(f"换绑 2FA 失败: {(outcome.error or outcome.error_code) if outcome else 'unknown'}")
 
                     upd: dict[str, Any] = {
                         "totp_rebound": 1,
@@ -989,20 +1076,44 @@ class PipelineWorkbenchEngine:
                 cur_step = "4/4" if mode == "full" else "1/1"
                 self.db.update_account(account_id, stage=f"{cur_step} 获取最新 Web Session", message="正在用新凭证拿 Session")
                 log(f"[Step3] 获取最新 Web Session (email={acc['current_email']})")
-                res = login_with_password(
-                    email=acc["current_email"],
-                    password=acc["password"],
-                    totp_secret=acc["totp_secret"],
-                    proxy=proxy,
-                    timeout=req_timeout,
-                    log=lambda m: log(f"[Session] {m}"),
-                )
-                sp = getattr(res, "session", None)
-                if not isinstance(sp, dict):
-                    sp = getattr(res, "session_payload", None)
+                res = None
+                sp = None
+                last_sess_err = ""
+                s_max = max(3, min(5, len(proxies) or 3))
+                s_tried: set[str] = set()
+                for s_try in range(s_max):
+                    if self._stop_event.is_set():
+                        raise RuntimeError("用户手动停止")
+                    if proxy:
+                        s_tried.add(proxy)
+                    try:
+                        res = login_with_password(
+                            email=acc["current_email"],
+                            password=acc["password"],
+                            totp_secret=acc["totp_secret"],
+                            proxy=proxy,
+                            timeout=req_timeout,
+                            log=lambda m: log(f"[Session] {m}"),
+                        )
+                        sp = getattr(res, "session", None)
+                        if not isinstance(sp, dict):
+                            sp = getattr(res, "session_payload", None)
+                        if isinstance(sp, dict) and sp.get("accessToken"):
+                            break
+                        last_sess_err = str(getattr(res, "error", None) or "no session payload")
+                    except Exception as sexc:
+                        last_sess_err = str(sexc)
+                    if s_try < s_max - 1 and _is_proxy_net_err(last_sess_err):
+                        self._mark_proxy_bad(proxy)
+                        next_p = self._next_proxy(proxies, exclude=s_tried)
+                        if next_p:
+                            proxy = next_p
+                        log(f"[Step3] ⚠ 获取 Session 遇代理/CF 403 异常，拉黑原代理并切换({proxy or 'direct'})重试 ({s_try + 2}/{s_max}): {last_sess_err[:120]}")
+                        time.sleep(1.5)
+                        continue
+                    break
                 if not isinstance(sp, dict) or not sp.get("accessToken"):
-                    err_msg = getattr(res, "error", None) or "no session payload"
-                    raise RuntimeError(f"获取 Session 失败: {err_msg}")
+                    raise RuntimeError(f"获取 Session 失败: {last_sess_err or 'no session payload'}")
                 self.db.update_account(
                     account_id,
                     session_ready=1,
@@ -1778,7 +1889,8 @@ class PipelineWorkbenchEngine:
                 except Exception as lexc:
                     last_login_exc = lexc
                     if l_try == 0 and _is_transient_net_err(str(lexc)):
-                        self.db.append_log(account_id, f"[半价开Plus] ⚠ 重登遇网络/代理异常，切代理重试: {str(lexc)[:120]}")
+                        self._mark_proxy_bad(proxy)
+                        self.db.append_log(account_id, f"[半价开Plus] ⚠ 重登遇网络/代理异常，拉黑原代理并切代理重试: {str(lexc)[:120]}")
                         time.sleep(1.5)
                         continue
                     raise

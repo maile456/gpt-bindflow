@@ -159,9 +159,9 @@
     .live-log-head.collapsed{border-bottom:0}
     .live-log-left{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
     .live-log-preview{font:12px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
-    .live-log-body{max-height:210px;overflow-y:auto;overflow-x:hidden;padding:8px 10px;display:flex;flex-direction:column;gap:3px;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;background:#040812;min-width:0;max-width:100%}
+    .live-log-body{max-height:210px;overflow-y:auto;overflow-x:hidden;padding:8px 10px;display:block;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;background:#040812;min-width:0;max-width:100%}
     .live-log-body[hidden]{display:none}
-    .live-log-line{display:flex;align-items:baseline;gap:8px;padding:2px 6px;border-radius:5px;min-width:0;max-width:100%;overflow:hidden;overflow-wrap:anywhere;word-break:break-word}
+    .live-log-line{display:flex;align-items:baseline;gap:8px;padding:2px 6px;margin-bottom:3px;border-radius:5px;min-width:0;max-width:100%;flex-shrink:0;overflow-wrap:anywhere;word-break:break-word}
     .live-log-line:hover{background:rgba(30,41,59,.55)}
     .live-log-ts{color:#64748b;flex-shrink:0;font-size:11px}
     .live-log-em{color:#60a5fa;flex-shrink:0;font-size:11.5px;cursor:pointer;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -328,6 +328,20 @@
               <button type="button" class="pill-btn" data-filter="sms_done">已接码 (<span id="pillSmsDone">0</span>)</button>
             </div>
             <span class="chip" id="costSummaryChip" title="5015 接码总成本">接码总成本：$0.00 (¥0.00) · 均摊 ¥0.00/号</span>
+          </div>
+
+          <div id="failedSubBar" hidden style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:8px 11px;border-radius:10px;background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.28);font-size:12px">
+            <span style="color:#fca5a5;font-weight:600;white-space:nowrap">异常分类筛选：</span>
+            <div class="pills" style="margin:0;gap:6px">
+              <button type="button" class="pill-btn" data-filter="stage_failed">全部异常 (<span id="fCntAll">0</span>)</button>
+              <button type="button" class="pill-btn" data-filter="fail_cooldown" title="OpenAI 邮箱换绑暂缓 24 小时，未到解锁时间">⏳ 24h冷却中 (<span id="fCntCd">0</span>)</button>
+              <button type="button" class="pill-btn" data-filter="fail_cooldown_ready" title="24 小时冷却已到期，可直接全选重跑">✅ 冷却已到期 (<span id="fCntCdReady">0</span>)</button>
+              <button type="button" class="pill-btn" data-filter="fail_proxy_403" title="代理 SSL 断连或 Cloudflare 403，可直接重跑">🌐 代理/403 (<span id="fCntProxy">0</span>)</button>
+              <button type="button" class="pill-btn" data-filter="fail_need_2fa" title="邮箱已换绑成功，仅差换 2FA">🔑 仅缺2FA (<span id="fCnt2fa">0</span>)</button>
+              <button type="button" class="pill-btn" data-filter="fail_email_otp" title="2FA 后触发原邮箱二次验证（email_otp_verification）">📧 需原邮验证 (<span id="fCntOtp">0</span>)</button>
+              <button type="button" class="pill-btn" data-filter="fail_other">❌ 其他异常 (<span id="fCntOther">0</span>)</button>
+            </div>
+            <button type="button" class="copy-mini" id="btnSelAllFailedGroup" style="margin-left:auto" title="一键勾选当前分类下的全部账号">☑️ 全选本组</button>
           </div>
 
           <div id="selectionBar" hidden style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:7px 11px;border-radius:10px;background:rgba(37,99,235,.14);border:1px solid rgba(59,130,246,.38);font-size:12px;color:#dbeafe">
@@ -858,18 +872,45 @@
       document.querySelectorAll('#accTbody .row-chk').forEach(el => { el.checked = false; });
       updateSelectionUI();
     };
+    const FAILED_FILTERS = new Set(['stage_failed','fail_cooldown','fail_cooldown_ready','fail_proxy_403','fail_need_2fa','fail_email_otp','fail_other']);
+    function fmtCooldownText(untilMs){
+      const diff = Number(untilMs || 0) - Date.now();
+      if(diff <= 0) return {ready: true, text: '✅ 冷却已到期 · 可重跑'};
+      const totalSec = Math.floor(diff / 1000);
+      const h = Math.floor(totalSec / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      const s = totalSec % 60;
+      const pad = n => String(n).padStart(2, '0');
+      return {ready: false, text: `⏳ 冷却 ${h}h${pad(m)}m${pad(s)}s`};
+    }
+    setInterval(() => {
+      document.querySelectorAll('.cd-tick[data-until]').forEach(el => {
+        const res = fmtCooldownText(Number(el.dataset.until || 0));
+        el.textContent = res.text;
+        el.className = 'b ' + (res.ready ? 'good' : 'warn') + ' cd-tick';
+      });
+    }, 1000);
+    if($('btnSelAllFailedGroup')) $('btnSelAllFailedGroup').onclick = () => {
+      accountsCache.forEach(a => selectedIds.add(a.id));
+      document.querySelectorAll('#accTbody .row-chk').forEach(el => { el.checked = true; });
+      updateSelectionUI();
+      toast(`已全选当前分类下的 ${accountsCache.length} 个账号`);
+    };
     function setFilter(f){
       if(f !== currentFilter) selectedIds.clear();
       currentFilter = f;
       const inPlus = PLUS_FILTERS.has(f);
       const inEligible = ELIGIBLE_FILTERS.has(f);
+      const inFailed = FAILED_FILTERS.has(f);
       if($('plusToolbar')) $('plusToolbar').hidden = !inPlus;
       if($('generalToolbar')) $('generalToolbar').hidden = inPlus;
+      if($('failedSubBar')) $('failedSubBar').hidden = !inFailed;
       document.querySelectorAll('[data-filter]').forEach(el => {
         const df = el.dataset.filter;
         const active = (df === f)
           || (inPlus && df === 'stage_plus' && el.classList.contains('stage-card'))
-          || (inEligible && df === 'stage_eligible' && el.classList.contains('stage-card'));
+          || (inEligible && df === 'stage_eligible' && el.classList.contains('stage-card'))
+          || (inFailed && df === 'stage_failed' && el.classList.contains('mini-stat'));
         el.classList.toggle('active', active);
       });
       updateSelectionUI();
@@ -941,6 +982,13 @@
       $('cntPlusTotal').textContent = c.stage_plus ?? 0;
       $('cntIneligible').textContent = c.stage_ineligible ?? 0;
       $('cntFailed').textContent = c.stage_failed ?? c.failed ?? 0;
+      if($('fCntAll')) $('fCntAll').textContent = c.stage_failed ?? c.failed ?? 0;
+      if($('fCntCd')) $('fCntCd').textContent = c.fail_cooldown ?? 0;
+      if($('fCntCdReady')) $('fCntCdReady').textContent = c.fail_cooldown_ready ?? 0;
+      if($('fCntProxy')) $('fCntProxy').textContent = c.fail_proxy_403 ?? 0;
+      if($('fCnt2fa')) $('fCnt2fa').textContent = c.fail_need_2fa ?? 0;
+      if($('fCntOtp')) $('fCntOtp').textContent = c.fail_email_otp ?? 0;
+      if($('fCntOther')) $('fCntOther').textContent = c.fail_other ?? 0;
       $('cntTotal').textContent = c.total ?? 0;
       $('cntCdkCard').textContent = cdks.available || 0;
       const shipCnt = c.ship_ready_unexported ?? 0;
@@ -1212,8 +1260,21 @@
         const subLine = isFailed
           ? (a.recharge_status==='failed' ? a.recharge_message : (a.stage && /\d+\/\d+/.test(a.stage) ? `[${a.stage}] ${a.message}` : a.message))
           : (isQueued ? (a.recharge_message || '等待队列调度…') : (subParts.length ? subParts.join(' · ') : (a.sms_detail || (isRunning ? (a.recharge_message || a.stage) : ''))));
+        const failTagBadge = (() => {
+          if(a.status !== 'failed') return '';
+          if(a.cooldown_until_ms){
+            const cd = fmtCooldownText(a.cooldown_until_ms);
+            const untilStr = new Date(Number(a.cooldown_until_ms)).toLocaleString('zh-CN', {hour12:false});
+            return `<span class="b ${cd.ready?'good':'warn'} cd-tick" data-until="${esc(a.cooldown_until_ms)}" title="预计解锁时间：${esc(untilStr)}">${esc(cd.text)}</span>`;
+          }
+          if(a.fail_tag === 'need_2fa') return `<span class="b purple">🔑 仅缺2FA</span>`;
+          if(a.fail_tag === 'proxy_403') return `<span class="b blue">🌐 代理/403</span>`;
+          if(a.fail_tag === 'email_otp') return `<span class="b bad">📧 需原邮验证</span>`;
+          if(a.fail_tag === 'other') return `<span class="b">❌ 其他异常</span>`;
+          return '';
+        })();
         const stCol = `
-          <div><span class="b ${stCls}">● ${esc(stLabel)}</span></div>
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><span class="b ${stCls}">● ${esc(stLabel)}</span>${failTagBadge}</div>
           ${subLine ? `<div class="email-sub" style="max-width:260px;word-break:break-word;color:${isFailed?'#fca5a5':'var(--muted)'}">${esc(subLine)}</div>` : ''}
         `;
 
@@ -1398,13 +1459,22 @@
     };
     $('btnRetryFailed').onclick = async () => {
       const d = await api('/api/wb/accounts?filter=failed');
-      let ids = (d.accounts || []).map(x => x.id);
+      const allFailed = d.accounts || [];
+      let targets = allFailed;
+      let skippedCd = 0;
       if(selectedIds.size){
-        ids = ids.filter(id => selectedIds.has(id));
-        if(!ids.length) return toast('所选账号中没有异常/失败的账号');
+        targets = allFailed.filter(x => selectedIds.has(x.id));
+        if(!targets.length) return toast('所选账号中没有异常/失败的账号');
+      }else{
+        const runnable = allFailed.filter(x => x.fail_tag !== 'cooldown');
+        skippedCd = allFailed.length - runnable.length;
+        targets = runnable;
+        if(!targets.length){
+          return toast(skippedCd > 0 ? `当前 ${skippedCd} 个失败账号均在 24h 冷却期内，请等待倒计时结束再重跑` : '当前没有失败的账号');
+        }
       }
-      if(!ids.length) return toast('当前没有失败的账号');
-      runIds(ids, 'full');
+      if(skippedCd > 0) toast(`已自动跳过 ${skippedCd} 个 24h 冷却中账号，正在重跑其余 ${targets.length} 个`);
+      runIds(targets.map(x => x.id), 'full');
     };
     window.probePromos = async (ids) => {
       await runIds(ids && ids.length ? ids : [], 'probe_only');
