@@ -9,6 +9,7 @@ import json
 import sys
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -505,6 +506,10 @@ class PipelineWorkbenchEngine:
         self._done = 0
         self._ok = 0
         self._fail = 0
+        self._pipe_conc = 3
+        self._pipe_queue: deque[tuple[str, str, str]] = deque()
+        self._pipe_queued_set: set[str] = set()
+        self._pipe_active: set[str] = set()
         self._proxy_idx = 0
         self._recharge_lock = threading.RLock()
         self._recharge_stop = threading.Event()
@@ -513,6 +518,11 @@ class PipelineWorkbenchEngine:
         self._recharge_done = 0
         self._recharge_ok = 0
         self._recharge_fail = 0
+        self._recharge_conc = 2
+        self._recharge_queue: deque[str] = deque()
+        self._recharge_queued_set: set[str] = set()
+        self._recharge_active: set[str] = set()
+        self._recharge_thread: threading.Thread | None = None
         self._worker_thread: threading.Thread | None = None
 
     def status(self) -> dict[str, Any]:
@@ -524,8 +534,28 @@ class PipelineWorkbenchEngine:
                 "done": self._done,
                 "ok": self._ok,
                 "fail": self._fail,
+                "queued": len(self._pipe_queue),
+                "active": len(self._pipe_active),
+                "concurrency": self._pipe_conc,
+                "queued_ids": [item[0] for item in list(self._pipe_queue)[:50]],
                 "stop_requested": self._stop_event.is_set(),
             }
+
+    def clear_queue(self) -> dict[str, Any]:
+        with self._lock:
+            pending = list(self._pipe_queue)
+            self._pipe_queue.clear()
+            self._pipe_queued_set.clear()
+            self._total = max(self._done + len(self._pipe_active), self._total - len(pending))
+        for aid, mode, _pool in pending:
+            if mode == "probe_only":
+                continue
+            try:
+                self.db.update_account(aid, status="pending", stage="已移出队列", message="已从加工队列移除")
+                self.db.append_log(aid, "[队列] 已从加工队列移除")
+            except Exception:
+                pass
+        return self.status()
 
     def _next_proxy(self, pool: list[str]) -> str:
         if not pool:
@@ -537,52 +567,162 @@ class PipelineWorkbenchEngine:
 
     def stop(self) -> dict[str, Any]:
         self._stop_event.set()
+        with self._lock:
+            pending = list(self._pipe_queue)
+            self._pipe_queue.clear()
+            self._pipe_queued_set.clear()
+            self._total = max(self._done + len(self._pipe_active), self._total - len(pending))
+        for aid, mode, _pool in pending:
+            if mode == "probe_only":
+                continue
+            try:
+                self.db.update_account(aid, status="pending", stage="已停止", message="队列已手动停止")
+            except Exception:
+                pass
         return self.status()
 
     def start(self, account_ids: list[str], *, mode: str = "full", concurrency: int | None = None, target_pool: str = "auto") -> dict[str, Any]:
-        if mode not in {"full", "email_only", "totp_only", "session_only"}:
+        if mode not in {"full", "email_only", "totp_only", "session_only", "probe_only"}:
             raise ValueError(f"不支持的执行模式: {mode}")
         with self._lock:
-            if self._running:
-                raise RuntimeError("流水线正在运行中，请先停止或等待完成")
-            valid_ids = [aid for aid in account_ids if self.db.get_account(aid)]
-            if not valid_ids:
+            raw_ids = [str(aid).strip() for aid in account_ids if str(aid).strip()]
+            dedup_ids: list[str] = []
+            seen_new: set[str] = set()
+            for aid in raw_ids:
+                if aid in seen_new or aid in self._pipe_active or aid in self._pipe_queued_set:
+                    continue
+                if not self.db.get_account(aid):
+                    continue
+                seen_new.add(aid)
+                dedup_ids.append(aid)
+            if not dedup_ids:
+                if self._running and raw_ids:
+                    raise RuntimeError("所选账号已在加工队列中执行/排队，无需重复追加")
                 raise ValueError("没有可执行的账号")
+
             cfg = self.db.get_settings()
-            workers = max(1, min(20, int(concurrency or cfg["concurrency"] or 3)))
-            self._running = True
-            self._stop_event.clear()
-            self._mode = mode
-            self._total = len(valid_ids)
-            self._done = 0
-            self._ok = 0
-            self._fail = 0
-            for aid in valid_ids:
-                self.db.update_account(aid, status="running", stage="排队中", message="")
+            if concurrency is not None and int(concurrency) > 0:
+                self._pipe_conc = max(1, min(20, int(concurrency)))
+            elif not self._running:
+                self._pipe_conc = max(1, min(20, int(cfg.get("concurrency") or 3)))
+
+            was_running = self._running
+            if not was_running:
+                self._running = True
+                self._stop_event.clear()
+                self._mode = mode
+                self._total = 0
+                self._done = 0
+                self._ok = 0
+                self._fail = 0
+                self._pipe_queue.clear()
+                self._pipe_queued_set.clear()
+            elif self._mode != mode:
+                self._mode = "mixed"
+
+            for aid in dedup_ids:
+                self._pipe_queue.append((aid, mode, target_pool))
+                self._pipe_queued_set.add(aid)
+            self._total += len(dedup_ids)
+            queued_now = len(self._pipe_queue)
+            active_now = len(self._pipe_active)
+            conc_now = self._pipe_conc
+
+        _init_total = 4 if mode == "full" else (2 if mode == "email_only" else 1)
+        for aid in dedup_ids:
+            try:
+                if mode != "probe_only":
+                    self.db.update_account(aid, status="running", stage=f"0/{_init_total} 排队中", message="已加入加工队列，等待执行…")
+                self.db.append_log(
+                    aid,
+                    f"[队列:{mode}] {'已追加进队列' if was_running else '已加入加工队列'}（排队 {queued_now} · 执行中 {active_now} · 并发 {conc_now}）",
+                )
+            except Exception:
+                pass
+
+        if not was_running:
             t = threading.Thread(
-                target=self._run_batch,
-                args=(valid_ids, mode, workers, cfg, target_pool),
-                name="bindflow-wb-batch",
+                target=self._run_queue_loop,
+                name="bindflow-wb-queue",
                 daemon=True,
             )
-            self._worker_thread = t
+            with self._lock:
+                self._worker_thread = t
             t.start()
-            return self.status()
 
-    def _run_batch(self, account_ids: list[str], mode: str, workers: int, cfg: dict[str, Any], target_pool: str = "auto") -> None:
+        st = self.status()
+        st["appended"] = len(dedup_ids)
+        st["was_running"] = was_running
+        return st
+
+    def _run_queue_loop(self) -> None:
+        in_flight: list[threading.Thread] = []
         try:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                futs = [pool.submit(self._run_one, aid, mode, cfg, target_pool) for aid in account_ids]
-                for f in futs:
-                    try:
-                        f.result()
-                    except Exception:
-                        pass
+            while True:
+                in_flight = [t for t in in_flight if t.is_alive()]
+                if self._stop_event.is_set():
+                    if not in_flight:
+                        break
+                    time.sleep(0.25)
+                    continue
+                next_items: list[tuple[str, str, str]] = []
+                with self._lock:
+                    slots = max(1, min(20, int(self._pipe_conc or 3))) - len(in_flight)
+                    while slots > 0 and self._pipe_queue:
+                        item = self._pipe_queue.popleft()
+                        self._pipe_queued_set.discard(item[0])
+                        self._pipe_active.add(item[0])
+                        next_items.append(item)
+                        slots -= 1
+                    if not next_items and not in_flight and not self._pipe_queue:
+                        break
+                if next_items:
+                    cfg = self.db.get_settings()
+                    for aid, mode, target_pool in next_items:
+                        wt = threading.Thread(
+                            target=self._run_one_guarded,
+                            args=(aid, mode, cfg, target_pool),
+                            name=f"wb-pipe-{aid[:6]}",
+                            daemon=True,
+                        )
+                        in_flight.append(wt)
+                        wt.start()
+                time.sleep(0.2)
         finally:
             with self._lock:
                 self._running = False
+                self._pipe_active.clear()
+                self._pipe_queued_set.clear()
+
+    def _run_one_guarded(self, account_id: str, mode: str, cfg: dict[str, Any], target_pool: str = "auto") -> None:
+        try:
+            self._run_one(account_id, mode, cfg, target_pool)
+        finally:
+            with self._lock:
+                self._pipe_active.discard(account_id)
 
     def _run_one(self, account_id: str, mode: str, cfg: dict[str, Any], target_pool: str = "auto") -> None:
+        if mode == "probe_only":
+            if self._stop_event.is_set():
+                with self._lock:
+                    self._done += 1
+                return
+            try:
+                res = self.probe_account_promos(account_id)
+                if res.get("ok"):
+                    with self._lock:
+                        self._ok += 1
+                        self._done += 1
+                else:
+                    with self._lock:
+                        self._fail += 1
+                        self._done += 1
+            except Exception as exc:
+                self.db.append_log(account_id, f"[优惠探测] ❌ 失败：{str(exc)[:200]}")
+                with self._lock:
+                    self._fail += 1
+                    self._done += 1
+            return
         if self._stop_event.is_set():
             self.db.update_account(account_id, status="pending", stage="已停止", message="用户手动停止")
             with self._lock:
@@ -606,6 +746,8 @@ class PipelineWorkbenchEngine:
         def log(msg: str) -> None:
             self.db.append_log(account_id, str(msg)[:300])
 
+        pipe_total = 4 if mode == "full" else (2 if mode == "email_only" else 1)
+        cur_step = f"0/{pipe_total}"
         log(f"=== 开始执行模式={mode} proxy={proxy or 'direct'} ===")
 
         try:
@@ -630,7 +772,8 @@ class PipelineWorkbenchEngine:
                     if not tgt_email or not tgt_url:
                         pool_label = {"outlook": "微软 Outlook 池", "icloud": "iCloud 池"}.get(want_pool, "目标邮箱池")
                         raise RuntimeError(f"缺少目标新邮箱（{pool_label}已空，请先在「新邮箱库存池」导入）")
-                    self.db.update_account(account_id, stage="1/3 协议登录并换绑邮箱", message=f"目标: {tgt_email}")
+                    cur_step = f"1/{pipe_total}"
+                    self.db.update_account(account_id, stage=f"{cur_step} 协议登录源账号", message=f"目标: {tgt_email}")
                     log(f"[Step1] 协议登录源账号 {acc['current_email']} 并换绑至 {tgt_email}")
 
                     session_data = _session_data_from_stored(acc, cfg)
@@ -718,7 +861,8 @@ class PipelineWorkbenchEngine:
                                 pass
                         return fresh_sd
 
-                    self.db.update_account(account_id, stage="1/3 发送新邮箱验证码并校验", message=f"等待 {tgt_email} 收码")
+                    cur_step = f"2/{pipe_total}"
+                    self.db.update_account(account_id, stage=f"{cur_step} 发送新邮箱验证码并校验", message=f"等待 {tgt_email} 收码")
                     ch_res = bf_core.run_change_email(
                         source=src_rec,
                         replacement=tgt_rec,
@@ -781,7 +925,8 @@ class PipelineWorkbenchEngine:
                 else:
                     from src.rebind import rebind_account  # from 5020
 
-                    self.db.update_account(account_id, stage="2/3 换绑 2FA + 全登出", message="正在登录并换绑新 TOTP 密钥")
+                    cur_step = "3/4" if mode == "full" else "1/1"
+                    self.db.update_account(account_id, stage=f"{cur_step} 换绑 2FA + 全登出", message="正在登录并换绑新 TOTP 密钥")
                     log(f"[Step2] 开始换绑 2FA (email={acc['current_email']}, logout_all={logout_all})")
                     old_secret = acc["totp_secret"]
 
@@ -805,7 +950,7 @@ class PipelineWorkbenchEngine:
                         logout_all=logout_all,
                         require_plus=False,
                         keep_session=True,
-                        stage_cb=lambda s: self.db.update_account(account_id, stage=f"2/3 {s}"),
+                        stage_cb=lambda s, _cs=cur_step: self.db.update_account(account_id, stage=f"{_cs} {s}"),
                         log=lambda m: log(f"[2FA] {m}"),
                         on_activated=_on_activated,
                     )
@@ -841,7 +986,8 @@ class PipelineWorkbenchEngine:
             if need_session:
                 from src.protocol_login import login_with_password  # from 5020
 
-                self.db.update_account(account_id, stage="3/3 获取最新 Web Session", message="正在用新凭证拿 Session")
+                cur_step = "4/4" if mode == "full" else "1/1"
+                self.db.update_account(account_id, stage=f"{cur_step} 获取最新 Web Session", message="正在用新凭证拿 Session")
                 log(f"[Step3] 获取最新 Web Session (email={acc['current_email']})")
                 res = login_with_password(
                     email=acc["current_email"],
@@ -851,9 +997,12 @@ class PipelineWorkbenchEngine:
                     timeout=req_timeout,
                     log=lambda m: log(f"[Session] {m}"),
                 )
-                if not res.ok or not isinstance(res.session_payload, dict):
-                    raise RuntimeError(f"获取 Session 失败: {res.error or 'no session payload'}")
-                sp = res.session_payload
+                sp = getattr(res, "session", None)
+                if not isinstance(sp, dict):
+                    sp = getattr(res, "session_payload", None)
+                if not isinstance(sp, dict) or not sp.get("accessToken"):
+                    err_msg = getattr(res, "error", None) or "no session payload"
+                    raise RuntimeError(f"获取 Session 失败: {err_msg}")
                 self.db.update_account(
                     account_id,
                     session_ready=1,
@@ -901,7 +1050,7 @@ class PipelineWorkbenchEngine:
         except Exception as exc:
             err = str(exc)[:300]
             log(f"❌ 失败：{err}")
-            self.db.update_account(account_id, status="failed", stage="执行失败", message=err)
+            self.db.update_account(account_id, status="failed", stage=f"{cur_step} 失败", message=err)
             with self._lock:
                 self._fail += 1
                 self._done += 1
@@ -1360,10 +1509,38 @@ class PipelineWorkbenchEngine:
                 "done": self._recharge_done,
                 "ok": self._recharge_ok,
                 "fail": self._recharge_fail,
+                "queued": len(self._recharge_queue),
+                "active": len(self._recharge_active),
+                "concurrency": self._recharge_conc,
+                "queued_ids": list(self._recharge_queue)[:50],
             }
+
+    def clear_recharge_queue(self) -> dict[str, Any]:
+        with self._recharge_lock:
+            pending = list(self._recharge_queue)
+            self._recharge_queue.clear()
+            self._recharge_queued_set.clear()
+            self._recharge_total = max(self._recharge_done + len(self._recharge_active), self._recharge_total - len(pending))
+        for aid in pending:
+            try:
+                self.db.update_account(aid, recharge_status="", recharge_message="已移出充值队列")
+                self.db.append_log(aid, "[半价开Plus] 已从充值队列移除")
+            except Exception:
+                pass
+        return self.recharge_status()
 
     def stop_recharge_plus(self) -> dict[str, Any]:
         self._recharge_stop.set()
+        with self._recharge_lock:
+            pending = list(self._recharge_queue)
+            self._recharge_queue.clear()
+            self._recharge_queued_set.clear()
+            self._recharge_total = max(self._recharge_done + len(self._recharge_active), self._recharge_total - len(pending))
+        for aid in pending:
+            try:
+                self.db.update_account(aid, recharge_status="", recharge_message="队列已手动停止")
+            except Exception:
+                pass
         return self.recharge_status()
 
     def start_recharge_plus(
@@ -1380,24 +1557,32 @@ class PipelineWorkbenchEngine:
         req_email = bool(cfg_now.get("recharge_require_email_rebound", True)) if require_email_rebound is None else bool(require_email_rebound)
         req_totp = bool(cfg_now.get("recharge_require_totp_rebound", True)) if require_totp_rebound is None else bool(require_totp_rebound)
         with self._recharge_lock:
-            if self._recharge_running:
-                raise RuntimeError("半价开 Plus 任务已在运行中")
             if account_ids:
-                targets = list(account_ids)
+                candidates = [str(x).strip() for x in account_ids if str(x).strip()]
             else:
                 all_accs = self.db.list_accounts(include_secrets=False)
-                targets = [
+                candidates = [
                     a["id"] for a in all_accs
                     if str(a.get("plan_type") or "").lower() != "plus"
                     and str(a.get("recharge_status") or "").lower() != "success"
                     and a.get("has_session")
                     and (not req_email or bool(a.get("email_rebound")))
                     and (not req_totp or bool(a.get("totp_rebound")))
-                    and str(a.get("status") or "").lower() != "failed"
+                    and str(a.get("status") or "").lower() not in {"failed", "running"}
                 ]
+            # Deduplicate and skip accounts already queued or actively recharging
+            targets: list[str] = []
+            seen_new: set[str] = set()
+            for aid in candidates:
+                if aid in seen_new or aid in self._recharge_active or aid in self._recharge_queued_set:
+                    continue
+                seen_new.add(aid)
+                targets.append(aid)
             if limit and int(limit) > 0:
                 targets = targets[:int(limit)]
             if not targets:
+                if self._recharge_running and candidates:
+                    raise RuntimeError("所选或符合条件的账号已在充值队列中执行/排队，无需重复追加")
                 conds = ["已拿 Session"]
                 if req_email:
                     conds.append("已换绑邮箱")
@@ -1405,13 +1590,39 @@ class PipelineWorkbenchEngine:
                     conds.append("已换 2FA")
                 raise RuntimeError(f"没有符合条件的待充半价账号（当前要求：{' + '.join(conds)}）")
             if self.db.cdk_counts()["available"] <= 0:
-                raise RuntimeError("半价 CDK 库存为 0，请先在「💎 半价开 Plus」页面导入 CDK 卡密")
-            self._recharge_stop.clear()
-            self._recharge_running = True
-            self._recharge_total = len(targets)
-            self._recharge_done = 0
-            self._recharge_ok = 0
-            self._recharge_fail = 0
+                raise RuntimeError("半价 CDK 库存为 0，请先在「CDK 仓库」导入 CDK 卡密")
+
+            raw_conc = concurrency if concurrency is not None and int(concurrency) > 0 else int(cfg_now.get("concurrency") or self._recharge_conc or 2)
+            self._recharge_conc = max(1, min(5, int(raw_conc)))
+
+            was_running = self._recharge_running
+            if not was_running:
+                self._recharge_stop.clear()
+                self._recharge_running = True
+                self._recharge_total = 0
+                self._recharge_done = 0
+                self._recharge_ok = 0
+                self._recharge_fail = 0
+                self._recharge_queue.clear()
+                self._recharge_queued_set.clear()
+
+            for aid in targets:
+                self._recharge_queue.append(aid)
+                self._recharge_queued_set.add(aid)
+            self._recharge_total += len(targets)
+            queued_now = len(self._recharge_queue)
+
+        auto_push_on = bool(cfg_now.get("auto_push_5015_after_plus")) if auto_push_5015 is None else bool(auto_push_5015)
+        r_total_init = 5 if auto_push_on else 4
+        for aid in targets:
+            try:
+                self.db.update_account(aid, recharge_status="queued", recharge_message=f"0/{r_total_init} 已加入充值队列，等待执行…")
+                self.db.append_log(
+                    aid,
+                    f"[半价开Plus] {'已追加进队列' if was_running else '已加入充值队列'}（当前排队 {queued_now} 个，并发 {self._recharge_conc}）",
+                )
+            except Exception:
+                pass
 
         save_patch: dict[str, Any] = {}
         if auto_push_5015 is not None:
@@ -1426,19 +1637,60 @@ class PipelineWorkbenchEngine:
             except Exception:
                 pass
 
-        def _bg():
-            try:
-                cfg = self.db.get_settings()
-                raw_conc = concurrency if concurrency is not None and int(concurrency) > 0 else int(cfg.get("concurrency") or 2)
-                conc = max(1, min(5, int(raw_conc)))
-                with ThreadPoolExecutor(max_workers=conc) as pool:
-                    list(pool.map(self._recharge_one_plus, targets))
-            finally:
-                with self._recharge_lock:
-                    self._recharge_running = False
+        if not was_running:
+            def _bg():
+                in_flight: list[threading.Thread] = []
+                try:
+                    while True:
+                        in_flight = [t for t in in_flight if t.is_alive()]
+                        if self._recharge_stop.is_set():
+                            if not in_flight:
+                                break
+                            time.sleep(0.3)
+                            continue
+                        next_ids: list[str] = []
+                        with self._recharge_lock:
+                            slots = max(1, min(5, int(self._recharge_conc or 2))) - len(in_flight)
+                            while slots > 0 and self._recharge_queue:
+                                aid = self._recharge_queue.popleft()
+                                self._recharge_queued_set.discard(aid)
+                                self._recharge_active.add(aid)
+                                next_ids.append(aid)
+                                slots -= 1
+                            if not next_ids and not in_flight and not self._recharge_queue:
+                                break
+                        for aid in next_ids:
+                            wt = threading.Thread(
+                                target=self._recharge_one_plus_guarded,
+                                args=(aid,),
+                                name=f"wb-recharge-{aid[:6]}",
+                                daemon=True,
+                            )
+                            in_flight.append(wt)
+                            wt.start()
+                        time.sleep(0.25)
+                finally:
+                    with self._recharge_lock:
+                        self._recharge_running = False
+                        self._recharge_active.clear()
+                        self._recharge_queued_set.clear()
 
-        threading.Thread(target=_bg, name="wb-recharge-plus", daemon=True).start()
-        return self.recharge_status()
+            t = threading.Thread(target=_bg, name="wb-recharge-plus", daemon=True)
+            with self._recharge_lock:
+                self._recharge_thread = t
+            t.start()
+
+        st = self.recharge_status()
+        st["appended"] = len(targets)
+        st["was_running"] = was_running
+        return st
+
+    def _recharge_one_plus_guarded(self, account_id: str) -> None:
+        try:
+            self._recharge_one_plus(account_id)
+        finally:
+            with self._recharge_lock:
+                self._recharge_active.discard(account_id)
 
     def _recharge_one_plus(self, account_id: str) -> None:
         if self._recharge_stop.is_set():
@@ -1454,35 +1706,89 @@ class PipelineWorkbenchEngine:
                 self._recharge_ok += 1
             return
 
-        self.db.update_account(account_id, recharge_status="running", recharge_message="准备校验 Session 与半价资格…")
+        cfg_init = self.db.get_settings()
+        r_total = 5 if cfg_init.get("auto_push_5015_after_plus") else 4
+        r_step = f"1/{r_total}"
+        self.db.update_account(account_id, recharge_status="running", recharge_message=f"{r_step} 校验 Session 与半价资格…")
         self.db.append_log(account_id, f"[半价开Plus] 开始为 {em} 发起原生半价充值")
 
-        try:
-            pr = self.probe_account_promos(account_id)
-            if not pr.get("ok"):
+        def _is_transient_net_err(msg: str) -> bool:
+            low = (msg or "").lower()
+            return any(k in low for k in (
+                "ssl_connect", "connection closed", "connection reset",
+                "timed out", "timeout", "proxy", "curl:", "http 403",
+                "remote disconnected", "eof", "ssl_error", "empty reply",
+                "could not connect", "failed to perform",
+            ))
+
+        def _is_session_refresh_err(msg: str) -> bool:
+            low = (msg or "").lower()
+            return any(k in low for k in (
+                "重新登录", "最新 session", "刷新", "卡密已自动保留",
+                "session", "expired", "unauthorized", "401",
+            ))
+
+        def _probe_with_retry() -> dict[str, Any]:
+            for p_try in range(2):
+                try:
+                    res = self.probe_account_promos(account_id)
+                except Exception as pexc:
+                    if p_try == 0 and _is_transient_net_err(str(pexc)):
+                        self.db.append_log(account_id, f"[半价开Plus] ⚠ 资格校验遇网络/代理异常，切代理重试: {str(pexc)[:120]}")
+                        time.sleep(1.5)
+                        continue
+                    raise
+                if res.get("ok") or p_try > 0 or not _is_transient_net_err(str(res.get("error") or "")):
+                    return res
+                self.db.append_log(account_id, f"[半价开Plus] ⚠ 资格校验遇代理/风控异常，切代理重试: {str(res.get('error') or '')[:120]}")
+                time.sleep(1.5)
+            return res
+
+        def _relogin_and_save(reason: str) -> dict[str, Any]:
+            nonlocal acc
+            self.db.update_account(account_id, recharge_message=f"{r_step} {reason}，正在切代理重登…")
+            self.db.append_log(account_id, f"[半价开Plus] {reason}，开始切代理重新登录获取最新 Session")
+            last_login_exc: Exception | None = None
+            for l_try in range(2):
                 cfg = self.db.get_settings()
                 proxy = self._next_proxy(list(cfg.get("proxy_pool") or []))
-                sd = _login_for_change_email(
-                    email=em,
-                    password=acc["password"],
-                    totp_secret=acc["totp_secret"],
-                    proxy=proxy,
-                    timeout=int(cfg.get("request_timeout") or 45),
-                    cfg=cfg,
-                    log=lambda m: self.db.append_log(account_id, m),
-                )
-                sp_obj = sd.get("_raw_session") if isinstance(sd.get("_raw_session"), dict) else {}
-                if sp_obj:
-                    self.db.update_account(
-                        account_id,
-                        session_ready=1,
-                        session_json=json.dumps(sp_obj, ensure_ascii=False),
-                        access_token=str(sd.get("access_token") or ""),
-                        session_token=str(sd.get("session_token") or ""),
-                        plan_type=str((sp_obj.get("account") or {}).get("planType") or ""),
-                        session_expires=str(sp_obj.get("expires") or ""),
+                try:
+                    sd = _login_for_change_email(
+                        email=em,
+                        password=acc["password"],
+                        totp_secret=acc["totp_secret"],
+                        proxy=proxy,
+                        timeout=int(cfg.get("request_timeout") or 45),
+                        cfg=cfg,
+                        log=lambda m: self.db.append_log(account_id, m),
                     )
-                pr = self.probe_account_promos(account_id)
+                    sp_obj = sd.get("_raw_session") if isinstance(sd.get("_raw_session"), dict) else {}
+                    if sp_obj:
+                        self.db.update_account(
+                            account_id,
+                            session_ready=1,
+                            session_json=json.dumps(sp_obj, ensure_ascii=False),
+                            access_token=str(sd.get("access_token") or ""),
+                            session_token=str(sd.get("session_token") or ""),
+                            plan_type=str((sp_obj.get("account") or {}).get("planType") or ""),
+                            session_expires=str(sp_obj.get("expires") or ""),
+                        )
+                    acc = self.db.get_account(account_id) or acc
+                    return sp_obj
+                except Exception as lexc:
+                    last_login_exc = lexc
+                    if l_try == 0 and _is_transient_net_err(str(lexc)):
+                        self.db.append_log(account_id, f"[半价开Plus] ⚠ 重登遇网络/代理异常，切代理重试: {str(lexc)[:120]}")
+                        time.sleep(1.5)
+                        continue
+                    raise
+            raise last_login_exc or RuntimeError("自动重登失败")
+
+        try:
+            pr = _probe_with_retry()
+            if not pr.get("ok"):
+                _relogin_and_save("Session 失效")
+                pr = _probe_with_retry()
             if not pr.get("ok"):
                 raise RuntimeError(f"无法校验资格: {pr.get('error')}")
             if str(pr.get("plan_type") or "").lower() == "plus":
@@ -1502,13 +1808,17 @@ class PipelineWorkbenchEngine:
 
             cli = self._ph5_client()
             last_err = ""
-            for attempt in range(3):
+            cdk_invalid_tries = 0
+            session_retried = False
+            net_submit_retried = False
+            for _attempt in range(6):
                 if self._recharge_stop.is_set():
                     raise RuntimeError("用户手动停止")
                 cdk = self.db.claim_cdk(account_id, em)
                 if not cdk:
                     raise RuntimeError("半价 CDK 库存不足")
-                self.db.update_account(account_id, recharge_cdk=cdk, recharge_message="已锁定 CDK，正在提交充值…")
+                r_step = f"2/{r_total}"
+                self.db.update_account(account_id, recharge_cdk=cdk, recharge_message=f"{r_step} 已锁定 CDK，正在提交充值…")
                 self.db.append_log(account_id, f"[半价开Plus] 已锁定 CDK={cdk[:8]}… 提交充值")
                 try:
                     sub = cli.submit_recharge(cdk, session_obj)
@@ -1518,23 +1828,43 @@ class PipelineWorkbenchEngine:
                     if any(k in low for k in ("used", "invalid", "not found", "已使用", "无效", "不存在")):
                         self.db.update_cdk(cdk, status="invalid", status_text=err_s[:80])
                         last_err = err_s
+                        cdk_invalid_tries += 1
+                        if cdk_invalid_tries >= 3:
+                            break
                         continue
                     self.db.release_cdk(cdk)
+                    if not net_submit_retried and _is_transient_net_err(err_s):
+                        net_submit_retried = True
+                        self.db.append_log(account_id, f"[半价开Plus] ⚠ 提交充值遇网络异常，已释放 CDK，2s 后重试 1 次: {err_s[:120]}")
+                        time.sleep(2.0)
+                        continue
                     raise
 
                 tid = str(sub.get("task_id") or sub.get("id") or "").strip()
                 if not tid:
                     self.db.release_cdk(cdk)
                     raise RuntimeError(f"提交未返回 task_id: {sub}")
-                self.db.update_account(account_id, recharge_task_id=tid, recharge_message=f"充值任务运行中 ({tid[:8]})…")
+                r_step = f"3/{r_total}"
+                last_poll_msg = f"{r_step} 充值任务运行中 ({tid[:8]})…"
+                self.db.update_account(account_id, recharge_task_id=tid, recharge_message=last_poll_msg)
 
                 deadline = time.monotonic() + 300.0
+                r_stage_map = {"queued": "排队中", "provisioning": "准备中", "activation": "开通中"}
                 while time.monotonic() < deadline:
                     if self._recharge_stop.is_set():
                         raise RuntimeError("用户手动停止（任务已在远端提交）")
                     time.sleep(2.5)
                     tinfo = cli.get_task(tid)
                     tst = str(tinfo.get("status") or "running").lower()
+                    if tst not in {"success", "failed"}:
+                        rs = str(tinfo.get("stage") or "").lower()
+                        rp = tinfo.get("progress")
+                        rs_lbl = r_stage_map.get(rs, rs or "处理中")
+                        p_str = f" · {int(rp)}%" if isinstance(rp, (int, float)) and rp > 0 else ""
+                        new_msg = f"{r_step} 远端{rs_lbl}{p_str} ({tid[:8]})"
+                        if new_msg != last_poll_msg:
+                            last_poll_msg = new_msg
+                            self.db.update_account(account_id, recharge_message=new_msg)
                     if tst == "success":
                         order_id = str(tinfo.get("order_id") or "")
                         self.db.update_cdk(cdk, status="used", order_id=order_id, used_at=_now_iso(), status_text="充值成功")
@@ -1542,6 +1872,7 @@ class PipelineWorkbenchEngine:
                         cfg_now = self.db.get_settings()
                         unit_cost = float(cfg_now.get("cdk_unit_cost_cny") or 0.0)
                         est_until = (datetime.now(timezone.utc) + _td(days=30)).strftime("%Y-%m-%d")
+                        r_step = f"4/{r_total}"
                         self.db.update_account(
                             account_id,
                             plan_type="plus",
@@ -1549,8 +1880,8 @@ class PipelineWorkbenchEngine:
                             promo_summary="",
                             plus_cost_cny=unit_cost,
                             plus_active_until=est_until,
-                            recharge_status="success",
-                            recharge_message="✅ 半价 Plus 开通成功",
+                            recharge_status="running",
+                            recharge_message=f"{r_step} 开通成功，正在 1s 刷新 Session…",
                             recharged_at=_now_iso(),
                         )
                         self.db.append_log(account_id, f"[半价开Plus] ✅ 开通成功！order={order_id or '-'}")
@@ -1560,11 +1891,19 @@ class PipelineWorkbenchEngine:
                             pass
                         cfg = self.db.get_settings()
                         if cfg.get("auto_push_5015_after_plus"):
+                            r_step = f"5/{r_total}"
+                            self.db.update_account(account_id, recharge_message=f"{r_step} 正在推送到 5015 接码…")
                             try:
                                 self.push_accounts([account_id], "5015", auto_submit=True)
                                 self.db.append_log(account_id, "[半价开Plus] 已自动推送到 5015 接码队列")
                             except Exception as pe:
                                 self.db.append_log(account_id, f"[半价开Plus] 自动推 5015 失败: {pe}")
+                        final_total = 5 if cfg.get("auto_push_5015_after_plus") else 4
+                        self.db.update_account(
+                            account_id,
+                            recharge_status="success",
+                            recharge_message=f"✅ 半价 Plus 开通成功 ({final_total}/{final_total})",
+                        )
                         with self._recharge_lock:
                             self._recharge_done += 1
                             self._recharge_ok += 1
@@ -1575,14 +1914,26 @@ class PipelineWorkbenchEngine:
                         if any(k in low for k in ("used", "invalid", "已使用", "无效")):
                             self.db.update_cdk(cdk, status="invalid", status_text=err_msg[:80])
                             last_err = err_msg
+                            cdk_invalid_tries += 1
                             break
                         self.db.release_cdk(cdk)
+                        if not session_retried and _is_session_refresh_err(err_msg):
+                            session_retried = True
+                            self.db.append_log(account_id, f"[半价开Plus] ⚠ 远端提示需刷新 Session（{err_msg[:100]}），已释放 CDK，正在切代理重登并重试 1 次…")
+                            _relogin_and_save("远端要求刷新 Session")
+                            session_obj = json.loads(acc["session_json"]) if acc.get("session_json") else {}
+                            if not session_obj or not session_obj.get("accessToken"):
+                                raise RuntimeError("自动重登后仍缺少完整 Session JSON")
+                            last_err = err_msg
+                            break
                         raise RuntimeError(err_msg)
                 else:
                     raise RuntimeError("等待充值结果超时 (300s)")
+                if cdk_invalid_tries >= 3:
+                    break
             raise RuntimeError(last_err or "连续 3 张 CDK 均不可用")
         except Exception as exc:
-            self.db.update_account(account_id, recharge_status="failed", recharge_message=str(exc)[:220])
+            self.db.update_account(account_id, recharge_status="failed", recharge_message=f"[{r_step} 失败] {str(exc)[:200]}")
             self.db.append_log(account_id, f"[半价开Plus] ❌ 失败: {exc}")
             with self._recharge_lock:
                 self._recharge_done += 1

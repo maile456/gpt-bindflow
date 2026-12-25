@@ -125,27 +125,30 @@ def _is_ship_ready(a: dict[str, Any]) -> bool:
     return bool(int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0) and _is_plus_account(a) and _is_sms_done(a))
 
 
+def _has_plus_promo(a: dict[str, Any]) -> bool:
+    return any(str(p.get("plan") or "").lower() == "plus" for p in (a.get("promos") or []))
+
+
 def _classify_stage(a: dict[str, Any]) -> str:
-    """Strict 4-stage mutually-exclusive funnel:
+    """Strict mutually-exclusive funnel (each stage owns its own retries):
     1. stage_ship_ready: Rebound email + Rebound 2FA + Plus + SMS verified (真·可出货成品)
     2. stage_plus_sms:   Already Plus, waiting for SMS verification (or email/2FA rebind)
-    3. stage_failed:     status=='failed' or recharge_status=='failed'
-    4. stage_prep:       Not yet finished email+2FA+Session
-    5. stage_eligible:   Rebound & session ready, has promo offer, waiting for Half-Price Plus
+    3. stage_eligible:   Rebound & session ready, has promo offer (incl. recharge_failed so it stays visible!)
+    4. stage_failed:     Rebind/login stage failed (status=='failed') or non-eligible recharge_failed
+    5. stage_prep:       Not yet finished email+2FA+Session
     6. stage_ineligible: Rebound & session ready, no promo offer (plain Free)
     """
     if _is_ship_ready(a):
         return "stage_ship_ready"
-    is_plus = str(a.get("plan_type") or "").lower() == "plus" or str(a.get("recharge_status") or "").lower() == "success"
-    if is_plus:
+    if _is_plus_account(a):
         return "stage_plus_sms"
+    is_ready = bool(int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0) and int(a.get("session_ready") or 0))
+    if is_ready and a.get("status") != "failed" and a.get("promos"):
+        return "stage_eligible"
     if a.get("status") == "failed" or str(a.get("recharge_status") or "").lower() == "failed":
         return "stage_failed"
-    is_ready = bool(int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0) and int(a.get("session_ready") or 0))
     if not is_ready:
         return "stage_prep"
-    if a.get("promos"):
-        return "stage_eligible"
     return "stage_ineligible"
 
 def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, chain_mgr: Any = None) -> APIRouter:
@@ -165,6 +168,12 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
         failed = sum(1 for a in accs if a.get("status") == "failed")
         email_done = sum(1 for a in accs if int(a.get("email_rebound") or 0))
         totp_done = sum(1 for a in accs if int(a.get("totp_rebound") or 0))
+        rebound_both = sum(1 for a in accs if int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0))
+        rebound_both_promo = sum(
+            1 for a in accs
+            if int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0)
+            and not _is_plus_account(a) and _has_plus_promo(a)
+        )
         sess_done = sum(1 for a in accs if int(a.get("session_ready") or 0))
         unexported_finished = sum(
             1 for a in accs
@@ -194,7 +203,22 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 sms_cost_cnt += 1
         ship_ready_unexported = sum(1 for a in accs if _classify_stage(a) == "stage_ship_ready" and not a.get("exported_at"))
         unexported_all = ship_ready_unexported
-        plus_unexported = sum(1 for a in accs if _classify_stage(a) in {"stage_plus_sms", "stage_ship_ready"} and not a.get("exported_at"))
+        plus_unexported = sum(1 for a in accs if _is_plus_account(a) and not a.get("exported_at"))
+        plus_exported = sum(1 for a in accs if _is_plus_account(a) and a.get("exported_at"))
+        plus_sms_no_rebind = sum(
+            1 for a in accs
+            if _is_plus_account(a) and _is_sms_done(a) and not (int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0))
+        )
+        recharge_failed = sum(1 for a in accs if not _is_plus_account(a) and str(a.get("recharge_status") or "").lower() == "failed")
+        eligible_pending = sum(
+            1 for a in accs
+            if _classify_stage(a) == "stage_eligible" and str(a.get("recharge_status") or "").lower() != "failed"
+        )
+        eligible_failed = sum(
+            1 for a in accs
+            if _classify_stage(a) == "stage_eligible" and str(a.get("recharge_status") or "").lower() == "failed"
+        )
+        plus_queue_cnt = sum(1 for a in accs if str(a.get("recharge_status") or "").lower() in {"queued", "running"})
         sms_done = sum(1 for a in accs if _is_sms_done(a))
         sms_pending = sum(1 for a in accs if _is_plus_account(a) and not _is_sms_done(a))
         st_counts["stage_plus"] = st_counts["stage_plus_sms"] + st_counts["stage_ship_ready"]
@@ -209,7 +233,12 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 "unexported_all": unexported_all,
                 "plus_unexported": plus_unexported,
                 "ship_ready_unexported": ship_ready_unexported,
-                "plus_exported": sum(1 for a in accs if _classify_stage(a) in {"stage_plus_sms", "stage_ship_ready"} and a.get("exported_at")),
+                "plus_exported": plus_exported,
+                "plus_sms_no_rebind": plus_sms_no_rebind,
+                "recharge_failed": recharge_failed,
+                "eligible_pending": eligible_pending,
+                "eligible_failed": eligible_failed,
+                "plus_queue": plus_queue_cnt,
                 "total_plus_cny": round(total_plus_cny, 2),
                 "total_sms_usd": round(total_sms_usd, 2),
                 "total_sms_cny": round(total_sms_cny, 2),
@@ -221,6 +250,8 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 "failed": failed,
                 "email_done": email_done,
                 "totp_done": totp_done,
+                "rebound_both": rebound_both,
+                "rebound_both_promo": rebound_both_promo,
                 "session_done": sess_done,
                 "promo_hit": sum(1 for a in accs if a.get("promos")),
                 "plus_done": st_counts["stage_plus"],
@@ -270,6 +301,18 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
             elif flt == "plus_sms_pending":
                 if not (_is_plus_account(a) and not _is_sms_done(a)):
                     continue
+            elif flt == "plus_sms_no_rebind":
+                if not (_is_plus_account(a) and _is_sms_done(a) and not (int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0))):
+                    continue
+            elif flt == "eligible_pending":
+                if not (sk == "stage_eligible" and str(a.get("recharge_status") or "").lower() != "failed"):
+                    continue
+            elif flt == "recharge_failed":
+                if not (not _is_plus_account(a) and str(a.get("recharge_status") or "").lower() == "failed"):
+                    continue
+            elif flt == "plus_queue":
+                if str(a.get("recharge_status") or "").lower() not in {"queued", "running"}:
+                    continue
             elif flt == "plus_unexported":
                 if sk not in {"stage_plus_sms", "stage_ship_ready"} or a.get("exported_at"):
                     continue
@@ -293,6 +336,13 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
             elif flt == "finished" and not is_fin:
                 continue
             elif flt == "email_done" and not int(a.get("email_rebound") or 0):
+                continue
+            elif flt == "rebound_both" and not (int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0)):
+                continue
+            elif flt == "rebound_both_promo" and not (
+                int(a.get("email_rebound") or 0) and int(a.get("totp_rebound") or 0)
+                and not _is_plus_account(a) and _has_plus_promo(a)
+            ):
                 continue
             elif flt == "totp_done" and not int(a.get("totp_rebound") or 0):
                 continue
@@ -352,6 +402,8 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 ids = [a["id"] for a in accs if not int(a.get("email_rebound") or 0)]
             elif mode == "totp_only":
                 ids = [a["id"] for a in accs if not int(a.get("totp_rebound") or 0)]
+            elif mode == "probe_only":
+                ids = [a["id"] for a in accs if a.get("has_session")]
             else:
                 ids = [a["id"] for a in accs if not int(a.get("session_ready") or 0)]
         conc = payload.get("concurrency")
@@ -365,6 +417,10 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
     @router.post("/pipeline/stop")
     def stop_pipeline():
         return {"ok": True, "pipeline": engine.stop()}
+
+    @router.post("/pipeline/clear-queue")
+    def clear_pipeline_queue():
+        return {"ok": True, "pipeline": engine.clear_queue()}
 
     @router.get("/accounts/{account_id}/material")
     def get_material(account_id: str):
@@ -1022,6 +1078,10 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
     @router.post("/recharge/stop")
     def stop_recharge_plus():
         return {"ok": True, "recharge": engine.stop_recharge_plus()}
+
+    @router.post("/recharge/clear-queue")
+    def clear_recharge_queue():
+        return {"ok": True, "recharge": engine.clear_recharge_queue()}
 
     @router.get("/accounts/{account_id}/codex-download")
     def download_codex_cred(account_id: str):
