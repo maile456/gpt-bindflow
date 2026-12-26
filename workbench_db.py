@@ -189,6 +189,7 @@ class WorkbenchDB:
             "link_5015_password": str(cfg.get("link_5015_password") or ""),
             "auto_push_5015": bool(cfg.get("auto_push_5015", False)),
             "auto_rebind_after_cooldown": bool(cfg.get("auto_rebind_after_cooldown", False)),
+            "recharge_fill_to_success": bool(cfg.get("recharge_fill_to_success", False)),
         }
 
     def save_settings(self, updates: dict[str, Any]) -> dict[str, Any]:
@@ -230,6 +231,7 @@ class WorkbenchDB:
             "recharge_require_email_rebound",
             "recharge_require_totp_rebound",
             "auto_rebind_after_cooldown",
+            "recharge_fill_to_success",
         ):
             if bk in updates:
                 cfg[bk] = bool(updates[bk])

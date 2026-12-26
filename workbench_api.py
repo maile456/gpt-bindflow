@@ -1130,6 +1130,8 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
             req_email = bool(req_email_raw) if req_email_raw is not None else None
             req_totp_raw = (payload or {}).get("require_totp_rebound")
             req_totp = bool(req_totp_raw) if req_totp_raw is not None else None
+            fill_raw = (payload or {}).get("fill_to_success")
+            fill_ok = bool(fill_raw) if fill_raw is not None else None
             st = engine.start_recharge_plus(
                 id_list,
                 limit=lim,
@@ -1137,6 +1139,7 @@ def create_workbench_router(db: WorkbenchDB, engine: PipelineWorkbenchEngine, ch
                 auto_push_5015=ap,
                 require_email_rebound=req_email,
                 require_totp_rebound=req_totp,
+                fill_to_success=fill_ok,
             )
             return {"ok": True, "recharge": st}
         except Exception as e:

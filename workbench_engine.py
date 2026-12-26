@@ -523,6 +523,9 @@ class PipelineWorkbenchEngine:
         self._recharge_queue: deque[str] = deque()
         self._recharge_queued_set: set[str] = set()
         self._recharge_active: set[str] = set()
+        self._recharge_ok_goal: int = 0
+        self._recharge_reserve_pool: deque[str] = deque()
+        self._recharge_reserve_set: set[str] = set()
         self._recharge_thread: threading.Thread | None = None
         self._worker_thread: threading.Thread | None = None
         self._cd_watcher_thread = threading.Thread(target=self._cooldown_watcher_loop, name="wb-cooldown-watcher", daemon=True)
@@ -1716,6 +1719,8 @@ class PipelineWorkbenchEngine:
                 "fail": self._recharge_fail,
                 "queued": len(self._recharge_queue),
                 "active": len(self._recharge_active),
+                "ok_goal": self._recharge_ok_goal,
+                "reserve": len(self._recharge_reserve_pool),
                 "concurrency": self._recharge_conc,
                 "queued_ids": list(self._recharge_queue)[:50],
             }
@@ -1725,6 +1730,9 @@ class PipelineWorkbenchEngine:
             pending = list(self._recharge_queue)
             self._recharge_queue.clear()
             self._recharge_queued_set.clear()
+            self._recharge_reserve_pool.clear()
+            self._recharge_reserve_set.clear()
+            self._recharge_ok_goal = 0
             self._recharge_total = max(self._recharge_done + len(self._recharge_active), self._recharge_total - len(pending))
         for aid in pending:
             try:
@@ -1740,6 +1748,9 @@ class PipelineWorkbenchEngine:
             pending = list(self._recharge_queue)
             self._recharge_queue.clear()
             self._recharge_queued_set.clear()
+            self._recharge_reserve_pool.clear()
+            self._recharge_reserve_set.clear()
+            self._recharge_ok_goal = 0
             self._recharge_total = max(self._recharge_done + len(self._recharge_active), self._recharge_total - len(pending))
         for aid in pending:
             try:
@@ -1757,10 +1768,12 @@ class PipelineWorkbenchEngine:
         auto_push_5015: bool | None = None,
         require_email_rebound: bool | None = None,
         require_totp_rebound: bool | None = None,
+        fill_to_success: bool | None = None,
     ) -> dict[str, Any]:
         cfg_now = self.db.get_settings()
         req_email = bool(cfg_now.get("recharge_require_email_rebound", True)) if require_email_rebound is None else bool(require_email_rebound)
         req_totp = bool(cfg_now.get("recharge_require_totp_rebound", True)) if require_totp_rebound is None else bool(require_totp_rebound)
+        fill_on = bool(cfg_now.get("recharge_fill_to_success", False)) if fill_to_success is None else bool(fill_to_success)
         with self._recharge_lock:
             if account_ids:
                 candidates = [str(x).strip() for x in account_ids if str(x).strip()]
@@ -1783,7 +1796,10 @@ class PipelineWorkbenchEngine:
                     continue
                 seen_new.add(aid)
                 targets.append(aid)
+            reserve_targets: list[str] = []
             if limit and int(limit) > 0:
+                if fill_on:
+                    reserve_targets = targets[int(limit):]
                 targets = targets[:int(limit)]
             if not targets:
                 if self._recharge_running and candidates:
@@ -1810,10 +1826,19 @@ class PipelineWorkbenchEngine:
                 self._recharge_fail = 0
                 self._recharge_queue.clear()
                 self._recharge_queued_set.clear()
+                self._recharge_reserve_pool.clear()
+                self._recharge_reserve_set.clear()
+                self._recharge_ok_goal = 0
 
             for aid in targets:
                 self._recharge_queue.append(aid)
                 self._recharge_queued_set.add(aid)
+            if fill_on and limit and int(limit) > 0:
+                self._recharge_ok_goal += int(limit)
+                for raid in reserve_targets:
+                    if raid not in self._recharge_active and raid not in self._recharge_queued_set and raid not in self._recharge_reserve_set:
+                        self._recharge_reserve_pool.append(raid)
+                        self._recharge_reserve_set.add(raid)
             self._recharge_total += len(targets)
             queued_now = len(self._recharge_queue)
 
@@ -1836,6 +1861,8 @@ class PipelineWorkbenchEngine:
             save_patch["recharge_require_email_rebound"] = bool(require_email_rebound)
         if require_totp_rebound is not None:
             save_patch["recharge_require_totp_rebound"] = bool(require_totp_rebound)
+        if fill_to_success is not None:
+            save_patch["recharge_fill_to_success"] = bool(fill_to_success)
         if save_patch:
             try:
                 self.db.save_settings(save_patch)
@@ -1854,7 +1881,43 @@ class PipelineWorkbenchEngine:
                             time.sleep(0.3)
                             continue
                         next_ids: list[str] = []
+                        canceled_goal_ids: list[str] = []
+                        promoted_ids: list[str] = []
                         with self._recharge_lock:
+                            # If target success goal mode is active:
+                            if self._recharge_ok_goal > 0:
+                                if self._recharge_ok >= self._recharge_ok_goal:
+                                    # Goal reached: cancel unstarted queued items & clear reserve pool
+                                    canceled_goal_ids = list(self._recharge_queue)
+                                    self._recharge_queue.clear()
+                                    self._recharge_queued_set.clear()
+                                    self._recharge_reserve_pool.clear()
+                                    self._recharge_reserve_set.clear()
+                                    self._recharge_total = max(self._recharge_done + len(self._recharge_active), self._recharge_total - len(canceled_goal_ids))
+                                else:
+                                    needed = self._recharge_ok_goal - (self._recharge_ok + len(self._recharge_active) + len(self._recharge_queue))
+                                    while needed > 0 and self._recharge_reserve_pool:
+                                        if self.db.cdk_counts()["available"] <= 0:
+                                            self._recharge_reserve_pool.clear()
+                                            self._recharge_reserve_set.clear()
+                                            break
+                                        cand_id = self._recharge_reserve_pool.popleft()
+                                        self._recharge_reserve_set.discard(cand_id)
+                                        if cand_id in self._recharge_active or cand_id in self._recharge_queued_set:
+                                            continue
+                                        ca = self.db.get_account(cand_id)
+                                        if not ca:
+                                            continue
+                                        if str(ca.get("plan_type") or "").lower() == "plus" or str(ca.get("recharge_status") or "").lower() == "success":
+                                            continue
+                                        if str(ca.get("status") or "").lower() in {"failed", "running"}:
+                                            continue
+                                        self._recharge_queue.append(cand_id)
+                                        self._recharge_queued_set.add(cand_id)
+                                        self._recharge_total += 1
+                                        promoted_ids.append(cand_id)
+                                        needed -= 1
+
                             slots = max(1, min(5, int(self._recharge_conc or 2))) - len(in_flight)
                             while slots > 0 and self._recharge_queue:
                                 aid = self._recharge_queue.popleft()
@@ -1864,6 +1927,17 @@ class PipelineWorkbenchEngine:
                                 slots -= 1
                             if not next_ids and not in_flight and not self._recharge_queue:
                                 break
+                        for cid in canceled_goal_ids:
+                            try:
+                                self.db.update_account(cid, recharge_status="", recharge_message="已达目标成功数，取消排队")
+                            except Exception:
+                                pass
+                        for pid in promoted_ids:
+                            try:
+                                self.db.update_account(pid, recharge_status="queued", recharge_message=f"0/{r_total_init} 前序失败，自动补位排队…")
+                                self.db.append_log(pid, f"[半价开Plus] 前序账号充值失败，已自动从候选池顺延补位（目标成功 {self._recharge_ok_goal} 个）")
+                            except Exception:
+                                pass
                         for aid in next_ids:
                             wt = threading.Thread(
                                 target=self._recharge_one_plus_guarded,
@@ -1879,6 +1953,9 @@ class PipelineWorkbenchEngine:
                         self._recharge_running = False
                         self._recharge_active.clear()
                         self._recharge_queued_set.clear()
+                        self._recharge_reserve_pool.clear()
+                        self._recharge_reserve_set.clear()
+                        self._recharge_ok_goal = 0
 
             t = threading.Thread(target=_bg, name="wb-recharge-plus", daemon=True)
             with self._recharge_lock:
@@ -2039,6 +2116,14 @@ class PipelineWorkbenchEngine:
                             break
                         continue
                     self.db.release_cdk(cdk)
+                    if not session_retried and _is_session_refresh_err(err_s):
+                        session_retried = True
+                        self.db.append_log(account_id, f"[半价开Plus] ⚠ 提交充值提示 Session 失效（已释放 CDK），自动重登刷新 Session 后重试 1 次: {err_s[:140]}")
+                        fresh_sp = _relogin_and_save("充值提交阶段提示 Session 失效")
+                        if fresh_sp and fresh_sp.get("accessToken"):
+                            session_obj = fresh_sp
+                            continue
+                        raise RuntimeError("自动重登未获取到有效 Session")
                     if not net_submit_retried and _is_transient_net_err(err_s):
                         net_submit_retried = True
                         self.db.append_log(account_id, f"[半价开Plus] ⚠ 提交充值遇网络异常，已释放 CDK，2s 后重试 1 次: {err_s[:120]}")

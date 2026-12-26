@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#070d19">
   <title>GPT 换绑流水线工作台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%232563eb'/%3E%3Cstop offset='100%25' stop-color='%237c3aed'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='15' fill='url(%23g)'/%3E%3Cpath d='M18 24h24m0 0-7-7m7 7-7 7M46 40H22m0 0 7-7m-7 7 7 7' fill='none' stroke='%23ffffff' stroke-width='5.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <style>
     :root{
       color-scheme:dark;
@@ -392,6 +393,7 @@
             <label class="plus-auto-chk"><input type="checkbox" id="chkAutoPush5015AfterPlus" checked> 充完自动送接码</label>
             <label class="plus-auto-chk" title="勾选后，批量开 Plus 只充已完成换绑邮箱的账号"><input type="checkbox" id="chkRechargeReqEmail" checked> 需已换邮</label>
             <label class="plus-auto-chk" title="勾选后，批量开 Plus 只充已完成换绑 2FA 的账号"><input type="checkbox" id="chkRechargeReqTotp" checked> 需已换2FA</label>
+            <label class="plus-auto-chk" title="勾选后，填写「开通 N 个」将按成功数补齐：中间有失败会自动从剩余候选池顺延补位，直到成功满 N 个或候选/CDK 用完"><input type="checkbox" id="chkRechargeFillSuccess"> 按成功数补齐</label>
           </div>
         </div>
 
@@ -1507,6 +1509,7 @@
         const autoPush = opts.autoPush5015 !== undefined ? !!opts.autoPush5015 : !!$('chkAutoPush5015AfterPlus')?.checked;
         const reqEmail = opts.reqEmail !== undefined ? !!opts.reqEmail : ($('chkRechargeReqEmail') ? !!$('chkRechargeReqEmail').checked : true);
         const reqTotp = opts.reqTotp !== undefined ? !!opts.reqTotp : ($('chkRechargeReqTotp') ? !!$('chkRechargeReqTotp').checked : true);
+        const fillSuccess = opts.fillToSuccess !== undefined ? !!opts.fillToSuccess : !!$('chkRechargeFillSuccess')?.checked;
         if(opts.autoPush5015 !== undefined && $('chkAutoPush5015AfterPlus')) $('chkAutoPush5015AfterPlus').checked = !!opts.autoPush5015;
         if(opts.reqEmail === true && $('chkRechargeReqEmail')) $('chkRechargeReqEmail').checked = true;
         if(opts.reqTotp === true && $('chkRechargeReqTotp')) $('chkRechargeReqTotp').checked = true;
@@ -1516,6 +1519,7 @@
           auto_push_5015: autoPush,
           require_email_rebound: reqEmail,
           require_totp_rebound: reqTotp,
+          fill_to_success: fillSuccess,
         };
         if(lim > 0) body.limit = lim;
         const d = await api('/api/wb/recharge/start', {method:'POST', body:JSON.stringify(body)});
@@ -1555,6 +1559,11 @@
     };
     if($('chkRechargeReqTotp')) $('chkRechargeReqTotp').onchange = () => {
       api('/api/wb/settings', {method:'POST', body:JSON.stringify({recharge_require_totp_rebound: $('chkRechargeReqTotp').checked})}).catch(()=>{});
+    };
+    if($('chkRechargeFillSuccess')) $('chkRechargeFillSuccess').onchange = () => {
+      const on = $('chkRechargeFillSuccess').checked;
+      api('/api/wb/settings', {method:'POST', body:JSON.stringify({recharge_fill_to_success: on})}).catch(()=>{});
+      toast(on ? '已开启：按成功数补齐（失败将自动从候选池顺延补位）' : '已关闭：按提交数量执行');
     };
     $('btnRechargePlus').onclick = () => {
       const lim = Number($('rechargeLimitInput')?.value || 0);
@@ -1758,6 +1767,7 @@
       if($('chkAutoRebindCd')) $('chkAutoRebindCd').checked = !!s.auto_rebind_after_cooldown;
       if($('chkRechargeReqEmail')) $('chkRechargeReqEmail').checked = s.recharge_require_email_rebound !== false;
       if($('chkRechargeReqTotp')) $('chkRechargeReqTotp').checked = s.recharge_require_totp_rebound !== false;
+      if($('chkRechargeFillSuccess')) $('chkRechargeFillSuccess').checked = !!s.recharge_fill_to_success;
 
       $('cfg5015Url').value = s.link_5015_url || 'http://127.0.0.1:5015';
       $('cfg5015Pw').value = '';
@@ -2210,6 +2220,7 @@
       if($('chkAutoRebindCd')) $('chkAutoRebindCd').checked = !!s.auto_rebind_after_cooldown;
       if($('chkRechargeReqEmail')) $('chkRechargeReqEmail').checked = s.recharge_require_email_rebound !== false;
       if($('chkRechargeReqTotp')) $('chkRechargeReqTotp').checked = s.recharge_require_totp_rebound !== false;
+      if($('chkRechargeFillSuccess')) $('chkRechargeFillSuccess').checked = !!s.recharge_fill_to_success;
     }).catch(()=>{});
 
   </script>
