@@ -525,6 +525,95 @@ class PipelineWorkbenchEngine:
         self._recharge_active: set[str] = set()
         self._recharge_thread: threading.Thread | None = None
         self._worker_thread: threading.Thread | None = None
+        self._cd_watcher_thread = threading.Thread(target=self._cooldown_watcher_loop, name="wb-cooldown-watcher", daemon=True)
+        self._cd_watcher_thread.start()
+
+    def _cooldown_watcher_loop(self) -> None:
+        import re as _re
+        from datetime import datetime as _dt, timezone as _tz
+        while True:
+            time.sleep(20)
+            try:
+                cfg = self.db.get_settings()
+                if not cfg.get("auto_rebind_after_cooldown"):
+                    continue
+                now_ms = int(time.time() * 1000)
+                ready: list[tuple[int, str, bool]] = []
+                for a in self.db.list_accounts():
+                    if str(a.get("status") or "").lower() != "failed":
+                        continue
+                    aid = str(a.get("id") or "").strip()
+                    if not aid:
+                        continue
+                    with self._lock:
+                        if aid in self._pipe_active or aid in self._pipe_queued_set:
+                            continue
+                    msg = str(a.get("message") or "")
+                    if not ("暂缓 24 小时" in msg or ("24 小时" in msg and "电子邮箱" in msg)):
+                        continue
+                    unlock_ms = None
+                    m = _re.search(r"param['\"]?\s*[:=]\s*['\"]?(\d{13})", msg)
+                    if m:
+                        try:
+                            unlock_ms = int(m.group(1))
+                        except Exception:
+                            unlock_ms = None
+                    if not unlock_ms:
+                        upd = str(a.get("updated_at") or "").strip()
+                        if upd:
+                            try:
+                                dt = _dt.fromisoformat(upd.replace("Z", "+00:00"))
+                                if dt.tzinfo is None:
+                                    dt = dt.replace(tzinfo=_tz.utc)
+                                unlock_ms = int((dt.timestamp() + 86400) * 1000)
+                            except Exception:
+                                unlock_ms = None
+                    if unlock_ms and (unlock_ms + 5000) <= now_ms:
+                        needs_mb = not bool(str(a.get("target_email") or "").strip()) and not bool(int(a.get("email_rebound") or 0))
+                        ready.append((unlock_ms, aid, needs_mb))
+                if not ready:
+                    continue
+                ready.sort(key=lambda x: x[0])
+
+                avail_mb = 0
+                try:
+                    with self.db._lock:
+                        conn = self.db._connect()
+                        try:
+                            avail_mb = int(conn.execute("SELECT COUNT(*) FROM target_mailboxes WHERE status='available'").fetchone()[0])
+                        finally:
+                            conn.close()
+                except Exception:
+                    avail_mb = 0
+
+                with self._lock:
+                    inflight_ids = list(self._pipe_active | self._pipe_queued_set)
+                for iid in inflight_ids:
+                    ia = self.db.get_account(iid)
+                    if ia and not str(ia.get("target_email") or "").strip() and not int(ia.get("email_rebound") or 0):
+                        avail_mb = max(0, avail_mb - 1)
+
+                selected_ids: list[str] = []
+                for _ums, aid, needs_mb in ready:
+                    if needs_mb:
+                        if avail_mb <= 0:
+                            continue
+                        avail_mb -= 1
+                    selected_ids.append(aid)
+
+                if not selected_ids:
+                    continue
+                try:
+                    self.start(selected_ids, mode="full", target_pool="auto")
+                    for aid in selected_ids:
+                        try:
+                            self.db.append_log(aid, "[自动换绑] 24h 冷却倒计时已结束，已自动加入换绑流水线")
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            except Exception:
+                pass
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -586,6 +675,11 @@ class PipelineWorkbenchEngine:
 
     def stop(self) -> dict[str, Any]:
         self._stop_event.set()
+        try:
+            if self.db.get_settings().get("auto_rebind_after_cooldown"):
+                self.db.save_settings({"auto_rebind_after_cooldown": False})
+        except Exception:
+            pass
         with self._lock:
             pending = list(self._pipe_queue)
             self._pipe_queue.clear()

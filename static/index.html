@@ -341,7 +341,8 @@
               <button type="button" class="pill-btn" data-filter="fail_email_otp" title="2FA 后触发原邮箱二次验证（email_otp_verification）">📧 需原邮验证 (<span id="fCntOtp">0</span>)</button>
               <button type="button" class="pill-btn" data-filter="fail_other">❌ 其他异常 (<span id="fCntOther">0</span>)</button>
             </div>
-            <button type="button" class="copy-mini" id="btnSelAllFailedGroup" style="margin-left:auto" title="一键勾选当前分类下的全部账号">☑️ 全选本组</button>
+            <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;color:#fde68a;font-weight:500;white-space:nowrap;margin-left:auto" title="开启后，服务端每 20 秒自动检测 24h 冷却到期的账号并自动加入换绑流水线（关掉网页也生效）"><input type="checkbox" id="chkAutoRebindCd"> 到期自动换绑</label>
+            <button type="button" class="copy-mini" id="btnSelAllFailedGroup" title="一键勾选当前分类下的全部账号">☑️ 全选本组</button>
           </div>
 
           <div id="selectionBar" hidden style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:7px 11px;border-radius:10px;background:rgba(37,99,235,.14);border:1px solid rgba(59,130,246,.38);font-size:12px;color:#dbeafe">
@@ -1205,6 +1206,9 @@
       const q = encodeURIComponent($('searchInput').value.trim());
       const d = await api(`/api/wb/accounts?filter=${encodeURIComponent(currentFilter)}&q=${q}`);
       accountsCache = d.accounts || [];
+      if(currentFilter === 'fail_cooldown' || currentFilter === 'fail_cooldown_ready'){
+        accountsCache.sort((a, b) => (Number(a.cooldown_until_ms) || Infinity) - (Number(b.cooldown_until_ms) || Infinity));
+      }
       const tb = $('accTbody');
       if(!accountsCache.length){
         tb.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:32px">当前筛选下暂无账号</td></tr>';
@@ -1536,6 +1540,13 @@
       };
     });
     if($('rechargeLimitInput')) $('rechargeLimitInput').oninput = syncRechargePresets;
+    if($('chkAutoRebindCd')) $('chkAutoRebindCd').onchange = async () => {
+      const on = $('chkAutoRebindCd').checked;
+      try{
+        await api('/api/wb/settings', {method:'POST', body:JSON.stringify({auto_rebind_after_cooldown: on})});
+        toast(on ? '已开启：24h 冷却到期后自动加入换绑流水线（关掉网页也生效）' : '已关闭：冷却到期自动换绑');
+      }catch(e){ toast(e.message, true); }
+    };
     if($('chkAutoPush5015AfterPlus')) $('chkAutoPush5015AfterPlus').onchange = () => {
       api('/api/wb/settings', {method:'POST', body:JSON.stringify({auto_push_5015_after_plus: $('chkAutoPush5015AfterPlus').checked})}).catch(()=>{});
     };
@@ -1744,6 +1755,7 @@
       if($('cfgCdkCost')) $('cfgCdkCost').value = s.cdk_unit_cost_cny || '';
       $('cfgAuto5015AfterPlus').checked = !!s.auto_push_5015_after_plus;
       if($('chkAutoPush5015AfterPlus')) $('chkAutoPush5015AfterPlus').checked = !!s.auto_push_5015_after_plus;
+      if($('chkAutoRebindCd')) $('chkAutoRebindCd').checked = !!s.auto_rebind_after_cooldown;
       if($('chkRechargeReqEmail')) $('chkRechargeReqEmail').checked = s.recharge_require_email_rebound !== false;
       if($('chkRechargeReqTotp')) $('chkRechargeReqTotp').checked = s.recharge_require_totp_rebound !== false;
 
@@ -2195,6 +2207,7 @@
     api('/api/wb/settings').then(d => {
       const s = d.settings || {};
       if($('chkAutoPush5015AfterPlus')) $('chkAutoPush5015AfterPlus').checked = !!s.auto_push_5015_after_plus;
+      if($('chkAutoRebindCd')) $('chkAutoRebindCd').checked = !!s.auto_rebind_after_cooldown;
       if($('chkRechargeReqEmail')) $('chkRechargeReqEmail').checked = s.recharge_require_email_rebound !== false;
       if($('chkRechargeReqTotp')) $('chkRechargeReqTotp').checked = s.recharge_require_totp_rebound !== false;
     }).catch(()=>{});
